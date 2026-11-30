@@ -1,3 +1,4 @@
+
 name: Build VYRO Chat APK
 
 on:
@@ -8,18 +9,21 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: دریافت کد پروژه
         uses: actions/checkout@v4
 
       - name: آماده‌سازی Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
       - name: آماده‌سازی Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
 
       - name: نصب Gradle
         uses: gradle/actions/setup-gradle@v4
