@@ -1,6 +1,7 @@
 
 package com.vyro.chat
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -21,12 +22,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -36,6 +40,8 @@ private val SurfaceDark = Color(0xFF19191D)
 private val Muted = Color(0xFF92929B)
 private val Accent = Color(0xFF4785FF)
 private val MessageColor = Color(0xFF24242B)
+
+private const val PREFS_NAME = "vyro_chat_messages"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,8 +86,78 @@ private fun currentTime(): String {
     return SimpleDateFormat("HH:mm", Locale("fa", "IR")).format(Date())
 }
 
+// بارگذاری پیام‌های ذخیره‌شده
+private fun loadMessages(
+    context: Context,
+    chatName: String
+): MutableList<ChatMessage> {
+    val prefs = context.getSharedPreferences(
+        PREFS_NAME,
+        Context.MODE_PRIVATE
+    )
+
+    val savedData = prefs.getString("chat_$chatName", null)
+
+    if (savedData != null) {
+        try {
+            val array = JSONArray(savedData)
+            val result = mutableStateListOf<ChatMessage>()
+
+            for (i in 0 until array.length()) {
+                val item = array.getJSONObject(i)
+
+                result.add(
+                    ChatMessage(
+                        text = item.getString("text"),
+                        mine = item.getBoolean("mine"),
+                        time = item.getString("time")
+                    )
+                )
+            }
+
+            return result
+        } catch (e: Exception) {
+            // در صورت خراب بودن اطلاعات، پیام‌های اولیه نمایش داده می‌شوند.
+        }
+    }
+
+    return mutableStateListOf(
+        ChatMessage("سلام! خوبی؟", false, "۱۴:۲۸"),
+        ChatMessage("ممنون، تو خوبی؟", true, "۱۴:۲۹"),
+        ChatMessage("چه خبر؟", false, "۱۴:۳۰")
+    )
+}
+
+// ذخیره پیام‌ها
+private fun saveMessages(
+    context: Context,
+    chatName: String,
+    messages: List<ChatMessage>
+) {
+    val array = JSONArray()
+
+    messages.forEach { message ->
+        val item = JSONObject().apply {
+            put("text", message.text)
+            put("mine", message.mine)
+            put("time", message.time)
+        }
+
+        array.put(item)
+    }
+
+    context.getSharedPreferences(
+        PREFS_NAME,
+        Context.MODE_PRIVATE
+    ).edit()
+        .putString("chat_$chatName", array.toString())
+        .apply()
+}
+
 @Composable
 private fun VYROApp() {
+    val context = LocalContext.current
+
     var selectedTab by remember { mutableStateOf("گفتگوها") }
     var selectedChat by remember { mutableStateOf<ChatPreview?>(null) }
 
@@ -105,16 +181,21 @@ private fun VYROApp() {
         if (selectedChat != null) {
             val chat = selectedChat!!
 
+            val chatMessages = messages.getOrPut(chat.name) {
+                loadMessages(context, chat.name)
+            }
+
             ChatScreen(
                 chat = chat,
-                messages = messages.getOrPut(chat.name) {
-                    mutableStateListOf(
-                        ChatMessage("سلام! خوبی؟", false, "۱۴:۲۸"),
-                        ChatMessage("ممنون، تو خوبی؟", true, "۱۴:۲۹"),
-                        ChatMessage("چه خبر؟", false, "۱۴:۳۰")
+                messages = chatMessages,
+                onBack = { selectedChat = null },
+                onMessagesChanged = {
+                    saveMessages(
+                        context,
+                        chat.name,
+                        chatMessages
                     )
-                },
-                onBack = { selectedChat = null }
+                }
             )
         } else {
             Column(
@@ -295,7 +376,8 @@ private fun ChatRow(
 private fun ChatScreen(
     chat: ChatPreview,
     messages: MutableList<ChatMessage>,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onMessagesChanged: () -> Unit
 ) {
     var input by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
@@ -512,6 +594,8 @@ private fun ChatScreen(
                                     currentTime()
                                 )
                             )
+
+                            onMessagesChanged()
                             input = ""
                         }
                     },
