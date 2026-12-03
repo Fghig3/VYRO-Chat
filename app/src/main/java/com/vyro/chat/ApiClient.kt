@@ -149,6 +149,39 @@ object ApiClient {
         }
     }
 
+    // ثبت نام کاربر جدید
+    fun register(
+        username: String,
+        displayName: String,
+        password: String,
+        callback: (Result<Boolean>) -> Unit
+    ) {
+        Thread {
+            try {
+                val body = JSONObject().apply {
+                    put("username", username.trim())
+                    put("display_name", displayName.trim())
+                    put("password", password)
+                }
+
+                request(
+                    BASE_URL + "register.php",
+                    "POST",
+                    body = body
+                )
+
+                mainHandler.post {
+                    callback(Result.success(true))
+                }
+
+            } catch (e: Exception) {
+                mainHandler.post {
+                    callback(Result.failure(e))
+                }
+            }
+        }.start()
+    }
+
     // ورود به حساب کاربری
     fun login(
         username: String,
@@ -168,7 +201,6 @@ object ApiClient {
                     body = body
                 )
 
-                // اطلاعات ورود داخل data قرار دارند
                 val data = json.optJSONObject("data")
                     ?: throw Exception(
                         "اطلاعات ورود از سرور دریافت نشد"
@@ -381,6 +413,78 @@ object ApiClient {
 
                 request(
                     BASE_URL + "send_message.php",
+                    "POST",
+                    token,
+                    body
+                )
+
+                mainHandler.post {
+                    callback(Result.success(true))
+                }
+
+            } catch (e: Exception) {
+                mainHandler.post {
+                    callback(Result.failure(e))
+                }
+            }
+        }.start()
+    }
+
+    // ویرایش پیام
+    fun editMessage(
+        token: String,
+        messageId: Int,
+        content: String,
+        callback: (Result<Boolean>) -> Unit
+    ) {
+        Thread {
+            try {
+                if (content.isBlank()) {
+                    throw Exception(
+                        "متن پیام نمی‌تواند خالی باشد"
+                    )
+                }
+
+                val body = JSONObject().apply {
+                    put("message_id", messageId)
+                    put("content", content)
+                }
+
+                request(
+                    BASE_URL + "edit_message.php",
+                    "POST",
+                    token,
+                    body
+                )
+
+                mainHandler.post {
+                    callback(Result.success(true))
+                }
+
+            } catch (e: Exception) {
+                mainHandler.post {
+                    callback(Result.failure(e))
+                }
+            }
+        }.start()
+    }
+
+    // حذف پیام
+    fun deleteMessage(
+        token: String,
+        messageId: Int,
+        deleteForEveryone: Boolean,
+        callback: (Result<Boolean>) -> Unit
+    ) {
+        Thread {
+            try {
+                val body = JSONObject().apply {
+                    put("message_id", messageId)
+                    put("delete_for_everyone", deleteForEveryone)
+                }
+
+                request(
+                    BASE_URL + "delete_message.php",
                     "POST",
                     token,
                     body

@@ -4,9 +4,12 @@ package com.vyro.chat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -14,136 +17,352 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+private val LoginBackground = Color(0xFF080A09)
+private val LoginSurface = Color(0xFF14251E)
+private val LoginGreen = Color(0xFF36745C)
+private val LoginText = Color.White
+private val LoginMuted = Color(0xFFA5AEA9)
+private val LoginError = Color(0xFFFF7777)
 
 @Composable
 fun LoginScreen(
     onLoginSuccess: (ApiClient.LoginResult) -> Unit
 ) {
+    var isRegisterMode by remember { mutableStateOf(false) }
+
     var username by remember { mutableStateOf("") }
+    var displayName by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+
     var error by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
+
+    fun login() {
+        val cleanUsername = username.trim()
+
+        if (cleanUsername.isBlank() || password.isBlank()) {
+            error = "نام کاربری و رمز عبور را وارد کن"
+            return
+        }
+
+        loading = true
+        error = ""
+
+        ApiClient.login(
+            cleanUsername,
+            password
+        ) { result ->
+            loading = false
+
+            result.onSuccess { account ->
+                onLoginSuccess(account)
+            }
+
+            result.onFailure {
+                error = it.message ?: "ورود ناموفق بود"
+            }
+        }
+    }
+
+    fun register() {
+        val cleanUsername = username.trim()
+        val cleanDisplayName = displayName.trim()
+
+        if (
+            cleanDisplayName.isBlank() ||
+            cleanUsername.isBlank() ||
+            password.isBlank()
+        ) {
+            error = "تمام فیلدها را تکمیل کن"
+            return
+        }
+
+        if (!cleanUsername.matches(Regex("^[a-zA-Z0-9_]{3,50}$"))) {
+            error = "نام کاربری باید ۳ تا ۵۰ کاراکتر انگلیسی باشد"
+            return
+        }
+
+        if (password.length < 8) {
+            error = "رمز عبور باید حداقل ۸ کاراکتر باشد"
+            return
+        }
+
+        loading = true
+        error = ""
+
+        ApiClient.register(
+            cleanUsername,
+            cleanDisplayName,
+            password
+        ) { result ->
+
+            result.onSuccess {
+                // پس از ثبت‌نام، ورود خودکار انجام می‌شود
+                ApiClient.login(
+                    cleanUsername,
+                    password
+                ) { loginResult ->
+
+                    loading = false
+
+                    loginResult.onSuccess { account ->
+                        onLoginSuccess(account)
+                    }
+
+                    loginResult.onFailure {
+                        error = "حساب ساخته شد؛ لطفاً دوباره وارد شو"
+                        isRegisterMode = false
+                    }
+                }
+            }
+
+            result.onFailure {
+                loading = false
+                error = it.message ?: "ثبت‌نام ناموفق بود"
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF080A09))
-            .padding(25.dp),
+            .background(LoginBackground)
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 26.dp)
+            .padding(vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+
+        Spacer(modifier = Modifier.height(24.dp))
+
         Text(
-            "VYRO",
-            color = Color.White,
-            fontSize = 38.sp,
-            fontWeight = FontWeight.Bold
+            text = "VYRO",
+            color = LoginText,
+            fontSize = 43.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 3.sp
         )
 
         Text(
-            "CHAT",
-            color = Color(0xFF36745C),
+            text = "CHAT",
+            color = LoginGreen,
             fontSize = 15.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 7.sp
         )
 
-        Spacer(Modifier.height(45.dp))
+        Spacer(modifier = Modifier.height(42.dp))
 
         Text(
-            "ورود به حساب کاربری",
-            color = Color.White,
-            fontSize = 22.sp,
+            text = if (isRegisterMode) {
+                "ساخت حساب کاربری"
+            } else {
+                "ورود به حساب کاربری"
+            },
+            color = LoginText,
+            fontSize = 23.sp,
             fontWeight = FontWeight.Bold
         )
 
-        Spacer(Modifier.height(25.dp))
+        Spacer(modifier = Modifier.height(9.dp))
 
-        BasicTextField(
+        Text(
+            text = if (isRegisterMode) {
+                "به دنیای VYRO خوش اومدی"
+            } else {
+                "برای ادامه وارد حساب خودت شو"
+            },
+            color = LoginMuted,
+            fontSize = 13.sp
+        )
+
+        Spacer(modifier = Modifier.height(30.dp))
+
+        if (isRegisterMode) {
+            LoginInput(
+                value = displayName,
+                onValueChange = {
+                    displayName = it
+                    error = ""
+                },
+                placeholder = "نام نمایشی",
+                keyboardType = KeyboardType.Text
+            )
+
+            Spacer(modifier = Modifier.height(13.dp))
+        }
+
+        LoginInput(
             value = username,
-            onValueChange = { username = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0xFF14251E), RoundedCornerShape(15.dp))
-                .padding(16.dp),
-            singleLine = true,
-            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-            decorationBox = { inner ->
-                Box {
-                    if (username.isEmpty()) {
-                        Text("نام کاربری", color = Color(0xFFA5AEA9))
-                    }
-                    inner()
-                }
-            }
+            onValueChange = {
+                username = it
+                error = ""
+            },
+            placeholder = "نام کاربری",
+            keyboardType = KeyboardType.Ascii
         )
 
-        Spacer(Modifier.height(13.dp))
+        Spacer(modifier = Modifier.height(13.dp))
 
-        BasicTextField(
+        LoginInput(
             value = password,
-            onValueChange = { password = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0xFF14251E), RoundedCornerShape(15.dp))
-                .padding(16.dp),
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-            decorationBox = { inner ->
-                Box {
-                    if (password.isEmpty()) {
-                        Text("رمز عبور", color = Color(0xFFA5AEA9))
-                    }
-                    inner()
-                }
-            }
+            onValueChange = {
+                password = it
+                error = ""
+            },
+            placeholder = "رمز عبور",
+            keyboardType = KeyboardType.Password,
+            password = true
         )
 
-        Spacer(Modifier.height(15.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
         if (error.isNotBlank()) {
-            Text(error, color = Color(0xFFFF7777), fontSize = 12.sp)
-            Spacer(Modifier.height(10.dp))
+            Text(
+                text = error,
+                color = LoginError,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
         }
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(54.dp)
                 .background(
-                    if (loading) Color(0xFF285B4A) else Color(0xFF36745C),
-                    RoundedCornerShape(15.dp)
+                    LoginGreen,
+                    RoundedCornerShape(16.dp)
                 )
-                .clickable {
-                    if (!loading && username.isNotBlank() && password.isNotBlank()) {
-                        loading = true
-                        error = ""
-
-                        ApiClient.login(
-                            username.trim(),
-                            password
-                        ) { result ->
-                            loading = false
-                            result.fold(
-                                onSuccess = { onLoginSuccess(it) },
-                                onFailure = {
-                                    error = it.message ?: "ورود ناموفق بود"
-                                }
-                            )
-                        }
-                    } else if (username.isBlank() || password.isBlank()) {
-                        error = "نام کاربری و رمز عبور را وارد کن"
+                .clickable(
+                    enabled = !loading
+                ) {
+                    if (isRegisterMode) {
+                        register()
+                    } else {
+                        login()
                     }
-                }
-                .padding(16.dp),
+                },
             contentAlignment = Alignment.Center
         ) {
+            if (loading) {
+                CircularProgressIndicator(
+                    color = LoginText,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(23.dp)
+                )
+            } else {
+                Text(
+                    text = if (isRegisterMode) {
+                        "ساخت حساب و ورود"
+                    } else {
+                        "ورود"
+                    },
+                    color = LoginText,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(21.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                if (loading) "در حال ورود..." else "ورود",
-                color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold
+                text = if (isRegisterMode) {
+                    "قبلاً حساب ساختی؟ "
+                } else {
+                    "حساب کاربری نداری؟ "
+                },
+                color = LoginMuted,
+                fontSize = 13.sp
+            )
+
+            Text(
+                text = if (isRegisterMode) {
+                    "وارد شو"
+                } else {
+                    "ثبت‌نام کن"
+                },
+                color = LoginGreen,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable(
+                    enabled = !loading
+                ) {
+                    isRegisterMode = !isRegisterMode
+                    error = ""
+                }
             )
         }
+
+        Spacer(modifier = Modifier.height(35.dp))
     }
+}
+
+@Composable
+private fun LoginInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    keyboardType: KeyboardType,
+    password: Boolean = false
+) {
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .background(
+                LoginSurface,
+                RoundedCornerShape(15.dp)
+            )
+            .padding(horizontal = 17.dp),
+        singleLine = true,
+        textStyle = TextStyle(
+            color = LoginText,
+            fontSize = 14.sp,
+            textAlign = TextAlign.Start
+        ),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType
+        ),
+        visualTransformation = if (password) {
+            PasswordVisualTransformation()
+        } else {
+            VisualTransformation.None
+        },
+        decorationBox = { innerTextField ->
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        color = LoginMuted,
+                        fontSize = 13.sp
+                    )
+                }
+
+                innerTextField()
+            }
+        }
+    )
 }
