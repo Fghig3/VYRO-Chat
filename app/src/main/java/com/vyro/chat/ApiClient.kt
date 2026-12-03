@@ -149,7 +149,7 @@ object ApiClient {
         }
     }
 
-    // ورود
+    // ورود به حساب کاربری
     fun login(
         username: String,
         password: String,
@@ -168,14 +168,22 @@ object ApiClient {
                     body = body
                 )
 
-                val user = json.optJSONObject("user")
-                    ?: throw Exception("اطلاعات کاربر موجود نیست")
+                // اطلاعات ورود داخل data قرار دارند
+                val data = json.optJSONObject("data")
+                    ?: throw Exception(
+                        "اطلاعات ورود از سرور دریافت نشد"
+                    )
+
+                val user = data.optJSONObject("user")
+                    ?: throw Exception(
+                        "اطلاعات کاربر موجود نیست"
+                    )
 
                 val result = LoginResult(
-                    token = json.getString("token"),
-                    userId = user.optInt("id"),
-                    username = user.optString("username"),
-                    displayName = user.optString("display_name")
+                    token = data.getString("token"),
+                    userId = user.getInt("id"),
+                    username = user.getString("username"),
+                    displayName = user.getString("display_name")
                 )
 
                 mainHandler.post {
@@ -215,7 +223,11 @@ object ApiClient {
                         id = item.optInt("id"),
                         type = item.optString("type"),
                         title = item.optString("title"),
-                        otherUserId = nullableInt(item, "other_user_id"),
+
+                        otherUserId = nullableInt(
+                            item,
+                            "other_user_id"
+                        ),
 
                         otherUsername = item.optString(
                             "other_username"
@@ -225,11 +237,15 @@ object ApiClient {
 
                         lastMessage = item.optString(
                             "last_message"
-                        ).takeUnless { it == "null" },
+                        ).takeUnless {
+                            it == "null"
+                        },
 
                         lastMessageType = item.optString(
                             "last_message_type"
-                        ).takeUnless { it == "null" },
+                        ).takeUnless {
+                            it == "null"
+                        },
 
                         lastSenderId = nullableInt(
                             item,
@@ -238,7 +254,9 @@ object ApiClient {
 
                         lastMessageAt = item.optString(
                             "last_message_at"
-                        ).takeUnless { it == "null" },
+                        ).takeUnless {
+                            it == "null"
+                        },
 
                         lastMessageDeleted =
                             item.optInt("last_message_deleted") == 1,
@@ -272,7 +290,7 @@ object ApiClient {
         }.start()
     }
 
-    // دریافت پیام‌ها
+    // دریافت پیام‌های گفتگو
     fun getMessages(
         token: String,
         chatId: Int,
@@ -307,11 +325,23 @@ object ApiClient {
                             fileUrl = if (
                                 fileValue == null ||
                                 fileValue == JSONObject.NULL
-                            ) null else fileValue.toString(),
+                            ) {
+                                null
+                            } else {
+                                fileValue.toString()
+                            },
 
-                            replyTo = nullableInt(item, "reply_to"),
-                            isEdited = item.optInt("is_edited") == 1,
-                            isDeleted = item.optInt("is_deleted") == 1,
+                            replyTo = nullableInt(
+                                item,
+                                "reply_to"
+                            ),
+
+                            isEdited =
+                                item.optInt("is_edited") == 1,
+
+                            isDeleted =
+                                item.optInt("is_deleted") == 1,
+
                             createdAt = item.optString("created_at")
                         )
                     )
@@ -339,7 +369,9 @@ object ApiClient {
         Thread {
             try {
                 if (content.isBlank()) {
-                    throw Exception("متن پیام نمی‌تواند خالی باشد")
+                    throw Exception(
+                        "متن پیام نمی‌تواند خالی باشد"
+                    )
                 }
 
                 val body = JSONObject().apply {
@@ -376,7 +408,10 @@ object ApiClient {
             try {
                 val body = JSONObject().apply {
                     put("type", "private")
-                    put("target_username", targetUsername.trim())
+                    put(
+                        "target_username",
+                        targetUsername.trim()
+                    )
                 }
 
                 val json = request(
@@ -389,7 +424,9 @@ object ApiClient {
                 val chatId = json.optInt("chat_id")
 
                 if (chatId <= 0) {
-                    throw Exception("شناسه گفتگو از سرور دریافت نشد")
+                    throw Exception(
+                        "شناسه گفتگو از سرور دریافت نشد"
+                    )
                 }
 
                 mainHandler.post {
@@ -435,7 +472,9 @@ object ApiClient {
                 val chatId = json.optInt("chat_id")
 
                 if (chatId <= 0) {
-                    throw Exception("شناسه گروه از سرور دریافت نشد")
+                    throw Exception(
+                        "شناسه گروه از سرور دریافت نشد"
+                    )
                 }
 
                 mainHandler.post {
