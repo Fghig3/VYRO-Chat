@@ -18,9 +18,9 @@ fun VYROPreview() {
     ) {
         MaterialTheme(
             colorScheme = darkColorScheme(
-                background = Color(0xFF0D0D0F),
-                surface = Color(0xFF19191D),
-                primary = Color(0xFF4785FF),
+                background = Color(0xFF080A09),
+                surface = Color(0xFF14251E),
+                primary = Color(0xFF36745C),
                 onPrimary = Color.White,
                 onBackground = Color.White,
                 onSurface = Color.White

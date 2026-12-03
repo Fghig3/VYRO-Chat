@@ -1,3 +1,4 @@
+
 package com.vyro.chat
 
 import android.content.Context
@@ -7,781 +8,992 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.json.JSONArray
-import org.json.JSONObject
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
-private val Background = Color(0xFF080B12)
-private val SurfaceDark = Color(0xFF101A30)
-private val Muted = Color(0xFF929DB2)
-private val Accent = Color(0xFF4785FF)
-private val MessageColor = Color(0xFF192B4C)
-private const val PREFS_NAME = "vyro_chat_messages"
+private val Background = Color(0xFF080A09)
+private val SurfaceDark = Color(0xFF14251E)
+private val Muted = Color(0xFFA5AEA9)
+private val Accent = Color(0xFF36745C)
+private val MessageColor = Color(0xFF285B4A)
+
+private const val SESSION_PREFS = "vyro_session"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(
-                background = Background, surface = SurfaceDark, primary = Accent,
-                onPrimary = Color.White, onBackground = Color.White, onSurface = Color.White
-            )) { VYROApp() }
-        }
-    }
-}
-
-private data class ChatPreview(
-    val id: String, var name: String, var message: String, var time: String,
-    val initial: String, var unread: Int = 0, val isGroup: Boolean = false,
-    val members: MutableList<String> = mutableListOf(), var owner: String = "شما",
-    val admins: MutableList<String> = mutableListOf(), var description: String = ""
-)
-
-private data class ChatMessage(
-    var text: String, val mine: Boolean, val time: String,
-    var sender: String = "شما", var reply: String = "", var edited: Boolean = false,
-    var status: Int = 1, var deletedForAll: Boolean = false
-)
-
-private fun currentTime() = SimpleDateFormat("HH:mm", Locale("fa", "IR")).format(Date())
-
-private fun loadMessages(context: Context, id: String, legacyName: String = id): MutableList<ChatMessage> {
-    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    val raw = prefs.getString("chat_$id", null) ?: prefs.getString("chat_$legacyName", null)
-        ?: return mutableStateListOf(
-            ChatMessage("سلام! خوبی؟", false, "۱۴:۲۸", "علی رضایی"),
-            ChatMessage("ممنون، تو خوبی؟", true, "۱۴:۲۹"),
-            ChatMessage("چه خبر؟", false, "۱۴:۳۰", "علی رضایی")
-        )
-    return try {
-        val arr = JSONArray(raw)
-        mutableStateListOf<ChatMessage>().apply {
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                add(ChatMessage(o.optString("text"), o.optBoolean("mine"), o.optString("time"),
-                    o.optString("sender", if (o.optBoolean("mine")) "شما" else "مخاطب"),
-                    o.optString("reply"), o.optBoolean("edited"), o.optInt("status", 1), o.optBoolean("deleted")))
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    background = Background,
+                    surface = SurfaceDark,
+                    primary = Accent,
+                    onPrimary = Color.White,
+                    onBackground = Color.White,
+                    onSurface = Color.White
+                )
+            ) {
+                VYROApp()
             }
         }
-    } catch (_: Exception) { mutableStateListOf() }
-}
-
-private fun saveMessages(context: Context, id: String, messages: List<ChatMessage>) {
-    val arr = JSONArray()
-    messages.forEach { m -> arr.put(JSONObject().apply {
-        put("text", m.text); put("mine", m.mine); put("time", m.time); put("sender", m.sender)
-        put("reply", m.reply); put("edited", m.edited); put("status", m.status); put("deleted", m.deletedForAll)
-    }) }
-    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString("chat_$id", arr.toString()).apply()
+    }
 }
 
 @Composable
 fun VYROApp() {
     val context = LocalContext.current
-    var tab by remember { mutableStateOf("گفتگوها") }
-    var selectedChat by remember { mutableStateOf<ChatPreview?>(null) }
+    val prefs = remember {
+        context.getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
+    }
+
+    var token by remember {
+        mutableStateOf(prefs.getString("token", null) ?: "")
+    }
+
+    var userId by remember {
+        mutableIntStateOf(prefs.getInt("user_id", 0))
+    }
+
+    var displayName by remember {
+        mutableStateOf(prefs.getString("display_name", "") ?: "")
+    }
+
+    var username by remember {
+        mutableStateOf(prefs.getString("username", "") ?: "")
+    }
+
+    val chats = remember { mutableStateListOf<ApiClient.ChatInfo>() }
+
+    var selectedChat by remember {
+        mutableStateOf<ApiClient.ChatInfo?>(null)
+    }
+
+    var currentPage by remember { mutableStateOf("گفتگوها") }
     var showNewChat by remember { mutableStateOf(false) }
-    var showGroupInfo by remember { mutableStateOf(false) }
-    var selectedMember by remember { mutableStateOf<String?>(null) }
-    var settingsPage by remember { mutableStateOf<String?>(null) }
-    val settingsPrefs = remember { context.getSharedPreferences("vyro_settings", Context.MODE_PRIVATE) }
-    // Only the exact English value selects English; missing/unknown values default to Persian.
-    var language by remember {
-        mutableStateOf(if (settingsPrefs.getString("language", "فارسی") == "English") "English" else "فارسی")
-    }
-    val privacyKeys = listOf("phone", "photo", "last_seen", "online")
-    val privacyLabels = listOf("چه کسی شماره تلفن را ببیند؟", "چه کسی عکس پروفایل را ببیند؟", "چه کسی آخرین بازدید را ببیند؟", "چه کسی وضعیت آنلاین را ببیند؟")
-    val privacyValues = remember {
-        mutableStateMapOf<String, String>().apply {
-            privacyKeys.forEach { key -> this[key] = settingsPrefs.getString("privacy_$key", "مخاطبین من") ?: "مخاطبین من" }
-        }
-    }
-    var profileName by remember { mutableStateOf("کاربر وایرو") }
-    var username by remember { mutableStateOf("@vyro_user") }
-    var bio by remember { mutableStateOf("در حال ساختن تجربه‌ای بهتر برای ارتباط") }
-    var phone by remember { mutableStateOf("شماره ثبت نشده") }
-    val contacts = remember { mutableStateListOf("علی رضایی", "محمد", "سارا", "امیر") }
-    val chats = remember {
-        mutableStateListOf(
-            ChatPreview("1", "علی رضایی", "سلام، خوبی؟", "۱۴:۳۰", "ع", 2, members = mutableListOf("علی رضایی")),
-            ChatPreview("2", "محمد", "فایل رو فرستادم", "دیروز", "م", members = mutableListOf("محمد")),
-            ChatPreview("3", "گروه دوستان", "امیر: چه خبر؟", "یکشنبه", "گ", 4, true,
-                mutableListOf("شما", "امیر", "علی رضایی", "محمد", "سارا"), admins = mutableListOf("امیر")),
-            ChatPreview("4", "سارا", "ممنون بابت کمکت", "شنبه", "س", members = mutableListOf("سارا"))
-        )
-    }
-    val messageCache = remember { mutableStateMapOf<String, MutableList<ChatMessage>>() }
+    var loadingChats by remember { mutableStateOf(false) }
+    var chatError by remember { mutableStateOf("") }
 
-    fun openChat(chat: ChatPreview) { selectedChat = chat; chat.unread = 0 }
-    fun createChat(name: String, group: Boolean, members: List<String>) {
-        val existing = if (!group) chats.firstOrNull { !it.isGroup && it.name == name } else null
-        if (existing != null) openChat(existing) else {
-            val c = ChatPreview(System.currentTimeMillis().toString(), name, "گفتگوی جدید", currentTime(),
-                name.take(1), isGroup = group, members = (if (group) listOf("شما") + members else listOf(name)).toMutableList())
-            chats.add(0, c); openChat(c)
-        }
-        showNewChat = false; tab = "گفتگوها"
+    fun saveSession(result: ApiClient.LoginResult) {
+        token = result.token
+        userId = result.userId
+        username = result.username
+        displayName = result.displayName
+
+        prefs.edit()
+            .putString("token", result.token)
+            .putInt("user_id", result.userId)
+            .putString("username", result.username)
+            .putString("display_name", result.displayName)
+            .apply()
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides if (language == "فارسی") LayoutDirection.Rtl else LayoutDirection.Ltr) {
-    Surface(Modifier.fillMaxSize(), color = Background) {
-        when {
-            selectedMember != null -> ProfileScreen(selectedMember!!, false, onBack = { selectedMember = null })
-            showGroupInfo && selectedChat != null -> GroupInfoScreen(selectedChat!!,
-                onBack = { showGroupInfo = false }, onMember = { selectedMember = it },
-                onUpdate = { name, desc -> selectedChat!!.name = name; selectedChat!!.description = desc })
-            selectedChat != null -> {
-                val c = selectedChat!!
-                val msgs = messageCache.getOrPut(c.id) { loadMessages(context, c.id, c.name) }
-                ChatScreen(c, msgs, onBack = { selectedChat = null },
-                    onInfo = { if (c.isGroup) showGroupInfo = true else selectedMember = c.name },
-                    onChanged = {
-                        saveMessages(context, c.id, msgs)
-                        c.message = msgs.lastOrNull()?.let { if (it.deletedForAll) "این پیام حذف شد" else it.text } ?: "گفتگوی جدید"
-                        c.time = currentTime()
-                    }, onClear = { msgs.clear(); saveMessages(context, c.id, msgs); c.message = "" },
-                    onBlock = { chats.remove(c); selectedChat = null })
+    fun logout() {
+        prefs.edit().clear().apply()
+        token = ""
+        userId = 0
+        username = ""
+        displayName = ""
+        chats.clear()
+        selectedChat = null
+        showNewChat = false
+        currentPage = "گفتگوها"
+    }
+
+    fun refreshChats() {
+        if (token.isBlank()) return
+
+        loadingChats = true
+        chatError = ""
+
+        ApiClient.getChats(token) { result ->
+            loadingChats = false
+
+            result.onSuccess { serverChats ->
+                chats.clear()
+                chats.addAll(serverChats)
             }
-            showNewChat -> NewChatScreen(contacts, onBack = { showNewChat = false }, onCreate = ::createChat)
-            settingsPage != null -> SettingsDetailScreen(settingsPage!!, language,
-                onLanguage = { language = it; settingsPrefs.edit().putString("language", it).apply() },
-                privacyValues = privacyValues,
-                onPrivacyChange = { key, value -> privacyValues[key] = value; settingsPrefs.edit().putString("privacy_$key", value).apply() },
-                onBack = { settingsPage = null },
-                profileName = profileName, onName = { profileName = it }, username = username,
-                onUsername = { username = it }, bio = bio, onBio = { bio = it }, phone = phone, onPhone = { phone = it })
-            else -> HomeScreen(tab, chats, contacts, onTab = { tab = it }, onNew = { showNewChat = true },
-                onChat = ::openChat, onContact = { selectedMember = it }, onSetting = { settingsPage = it },
-                profileName = profileName, language = language)
+
+            result.onFailure {
+                chatError = it.message ?: "دریافت گفتگوها ناموفق بود"
+            }
         }
     }
+
+    LaunchedEffect(token) {
+        if (token.isNotBlank()) {
+            refreshChats()
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .navigationBarsPadding()
+            .imePadding(),
+        color = Background
+    ) {
+        when {
+            token.isBlank() -> {
+                LoginScreen(onLoginSuccess = { result ->
+                    saveSession(result)
+                })
+            }
+
+            selectedChat != null -> {
+                ChatScreen(
+                    chat = selectedChat!!,
+                    token = token,
+                    userId = userId,
+                    onBack = {
+                        selectedChat = null
+                        refreshChats()
+                    },
+                    onRefreshChats = {
+                        refreshChats()
+                    }
+                )
+            }
+
+            showNewChat -> {
+                NewChatScreen(
+                    token = token,
+                    onBack = {
+                        showNewChat = false
+                    },
+                    onCreated = { chatId ->
+                        showNewChat = false
+                        refreshChats()
+
+                        ApiClient.getChats(token) { result ->
+                            result.onSuccess { serverChats ->
+                                chats.clear()
+                                chats.addAll(serverChats)
+                                selectedChat = serverChats.firstOrNull {
+                                    it.id == chatId
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+
+            currentPage == "تنظیمات" -> {
+                SettingsScreen(
+                    displayName = displayName,
+                    username = username,
+                    onLogout = { logout() },
+                    onBack = { currentPage = "گفتگوها" }
+                )
+            }
+
+            currentPage == "مخاطبین" -> {
+                ContactsScreen(
+                    onBack = { currentPage = "گفتگوها" },
+                    onNewChat = { showNewChat = true }
+                )
+            }
+
+            else -> {
+                HomeScreen(
+                    chats = chats,
+                    loading = loadingChats,
+                    error = chatError,
+                    onRefresh = { refreshChats() },
+                    onNew = { showNewChat = true },
+                    onChat = { selectedChat = it },
+                    currentPage = currentPage,
+                    onPage = { currentPage = it },
+                    displayName = displayName
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun HomeScreen(tab: String, chats: List<ChatPreview>, contacts: List<String>, onTab: (String) -> Unit,
-    onNew: () -> Unit, onChat: (ChatPreview) -> Unit, onContact: (String) -> Unit,
-    onSetting: (String) -> Unit, profileName: String, language: String) {
-    var contactSearch by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 18.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (tab == "گفتگوها") VText("＋", 31, Modifier.clickable { onNew() })
-            Spacer(Modifier.weight(1f)); VText("VYRO", 25, bold = true)
+private fun HomeScreen(
+    chats: List<ApiClient.ChatInfo>,
+    loading: Boolean,
+    error: String,
+    onRefresh: () -> Unit,
+    onNew: () -> Unit,
+    onChat: (ApiClient.ChatInfo) -> Unit,
+    currentPage: String,
+    onPage: (String) -> Unit,
+    displayName: String
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 18.dp, vertical = 14.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            VText(
+                "＋",
+                29,
+                Modifier.clickable { onNew() },
+                color = Accent
+            )
+
+            Spacer(Modifier.weight(1f))
+
+            VText("VYRO", 25, bold = true)
+            Spacer(Modifier.width(5.dp))
+            VText("CHAT", 11, color = Accent, bold = true)
+
+            Spacer(Modifier.width(12.dp))
+
+            VText(
+                "↻",
+                25,
+                Modifier.clickable { onRefresh() },
+                color = Muted
+            )
         }
-        val displayTab = if (language == "English") when (tab) { "گفتگوها" -> "Chats"; "مخاطبین" -> "Contacts"; else -> "Settings" } else tab
-        Spacer(Modifier.height(24.dp)); VText(displayTab, 27, bold = true)
-        Spacer(Modifier.height(7.dp)); VText(if (language == "English") "Simple, fast and secure communication" else "ارتباط ساده، سریع و امن", 13, color = Muted)
-        Spacer(Modifier.height(20.dp))
-        when (tab) {
-            "گفتگوها" -> LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                items(chats, key = { it.id }) { c ->
-                    Row(Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(19.dp))
-                        .clickable { onChat(c) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(c.initial); Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) { VText(c.name, 15, bold = true); Spacer(Modifier.height(5.dp));
-                            VText(c.message, 12, color = Muted, maxLines = 1) }
-                        Column(horizontalAlignment = Alignment.End) { VText(c.time, 10, color = Muted)
-                            if (c.unread > 0) { Spacer(Modifier.height(6.dp)); Box(Modifier.background(Background, CircleShape).padding(horizontal = 8.dp, vertical = 3.dp)) { VText(c.unread.toString(), 10) } } }
+
+        Spacer(Modifier.height(24.dp))
+
+        VText("گفتگوها", 25, bold = true)
+
+        Spacer(Modifier.height(5.dp))
+
+        VText(
+            if (displayName.isNotBlank()) "سلام $displayName" else "ارتباط ساده، سریع و امن",
+            12,
+            color = Muted
+        )
+
+        Spacer(Modifier.height(18.dp))
+
+        when {
+            loading && chats.isEmpty() -> {
+                Box(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = Accent)
+                }
+            }
+
+            error.isNotBlank() && chats.isEmpty() -> {
+                Box(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        VText(error, 13, color = Muted)
+                        Spacer(Modifier.height(12.dp))
+                        VButton("تلاش دوباره", Modifier.fillMaxWidth()) {
+                            onRefresh()
+                        }
                     }
                 }
             }
-            "مخاطبین" -> {
-                VInput(contactSearch, { contactSearch = it }, if (language == "English") "Search contacts" else "جست‌وجوی مخاطب")
-                Spacer(Modifier.height(10.dp))
-                val filteredContacts = contacts.filter { it.contains(contactSearch.trim(), ignoreCase = true) }
-                if (filteredContacts.isEmpty()) {
-                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        VText(if (language == "English") { if (contactSearch.isBlank()) "No contacts" else "No matching contacts" } else { if (contactSearch.isBlank()) "مخاطبی وجود ندارد" else "مخاطبی با این نام پیدا نشد" }, 13, color = Muted)
+
+            chats.isEmpty() -> {
+                Box(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        VText("هنوز گفتگویی نداری", 17, bold = true)
+                        Spacer(Modifier.height(8.dp))
+                        VText(
+                            "برای شروع، یک گفتگوی جدید بساز.",
+                            12,
+                            color = Muted
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        VButton("شروع گفتگوی جدید", Modifier.fillMaxWidth()) {
+                            onNew()
+                        }
                     }
-                } else LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(filteredContacts) { name -> Row(Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(18.dp))
-                    .clickable { onContact(name) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(name.take(1)); Spacer(Modifier.width(12.dp)); VText(name, 15, bold = true); Spacer(Modifier.weight(1f)); VText("›", 24, color = Muted)
-                } }
-            }
-            }
-            else -> LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                listOf("حساب کاربری", "حریم خصوصی و امنیت", "اعلان‌ها", "گفتگوها", "زبان", "درباره وایرو").forEach { settingName ->
-                    val label = if (language == "English") when (settingName) {
-                        "حساب کاربری" -> "Account"; "حریم خصوصی و امنیت" -> "Privacy & Security"; "اعلان‌ها" -> "Notifications"
-                        "گفتگوها" -> "Chats"; "زبان" -> "Language"; else -> "About VYRO"
-                    } else settingName
-                    item { SettingsRow(label) { onSetting(settingName) } }
                 }
             }
-        }
-        Spacer(Modifier.height(12.dp)); Row(Modifier.fillMaxWidth().navigationBarsPadding().background(SurfaceDark, RoundedCornerShape(20.dp)).padding(5.dp)) {
-            listOf("گفتگوها", "مخاطبین", "تنظیمات").forEach { item ->
-                val label = if (language == "English") when (item) { "گفتگوها" -> "Chats"; "مخاطبین" -> "Contacts"; else -> "Settings" } else item
-                Box(Modifier.weight(1f).background(if (tab == item) MessageColor else Color.Transparent, RoundedCornerShape(15.dp)
-                    ).clickable { onTab(item) }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) { VText(label, 12, bold = tab == item) }
-            }
-        }
-    }
-}
 
-@Composable private fun NewChatScreen(contacts: List<String>, onBack: () -> Unit, onCreate: (String, Boolean, List<String>) -> Unit) {
-    var group by remember { mutableStateOf(false) }; var name by remember { mutableStateOf("") }
-    var search by remember { mutableStateOf("") }; val selected = remember { mutableStateListOf<String>() }
-    Column(Modifier.fillMaxSize().padding(20.dp)) {
-        Header("گفتگوی جدید", onBack); Spacer(Modifier.height(20.dp))
-        Row(Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(17.dp)).padding(5.dp)) {
-            listOf(false, true).forEach { g -> Box(Modifier.weight(1f).background(if (group == g) Accent else Color.Transparent, RoundedCornerShape(13.dp))
-                .clickable { group = g; selected.clear() }.padding(13.dp), contentAlignment = Alignment.Center) { VText(if (g) "گروه" else "خصوصی", 13, bold = group == g) } }
-        }
-        if (group) { Spacer(Modifier.height(14.dp)); VInput(name, { name = it }, "نام گروه") }
-        Spacer(Modifier.height(12.dp)); VInput(search, { search = it }, "جست‌وجوی مخاطب")
-        Spacer(Modifier.height(12.dp)); LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(contacts.filter { it.contains(search, true) }) { person ->
-                val checked = person in selected
-                Row(Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(16.dp)).clickable {
-                    if (group) { if (checked) selected.remove(person) else selected.add(person) } else onCreate(person, false, emptyList())
-                }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) { Avatar(person.take(1)); Spacer(Modifier.width(12.dp)); VText(person, 14); Spacer(Modifier.weight(1f)); if (group) VText(if (checked) "✓" else "○", 19, color = Accent) }
-            }
-        }
-        if (group) VButton("ساخت گروه · ${selected.size} عضو", Modifier.fillMaxWidth()) { if (name.isNotBlank() && selected.isNotEmpty()) onCreate(name.trim(), true, selected.toList()) }
-    }
-}
-
-@Composable private fun ChatScreen(chat: ChatPreview, messages: MutableList<ChatMessage>, onBack: () -> Unit,
-    onInfo: () -> Unit, onChanged: () -> Unit, onClear: () -> Unit, onBlock: () -> Unit) {
-    var input by remember { mutableStateOf("") }; var reply by remember { mutableStateOf<ChatMessage?>(null) }
-    var editing by remember { mutableStateOf<ChatMessage?>(null) }; var selected by remember { mutableStateOf<ChatMessage?>(null) }
-    var searchOpen by remember { mutableStateOf(false) }; var search by remember { mutableStateOf("") }
-    var menu by remember { mutableStateOf(false) }; var attach by remember { mutableStateOf(false) }
-    var confirm by remember { mutableStateOf("") }; var toast by remember { mutableStateOf("") }
-    val clipboard = LocalClipboardManager.current
-    Column(Modifier.fillMaxSize().padding(horizontal = 13.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp).background(SurfaceDark, RoundedCornerShape(20.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            VText("‹", 32, Modifier.clickable { onBack() }); Spacer(Modifier.width(10.dp)); Avatar(chat.initial)
-            Column(Modifier.weight(1f).clickable { onInfo() }.padding(horizontal = 10.dp)) { VText(chat.name, 15, bold = true); VText(if (chat.isGroup) "${chat.members.size} عضو" else "آخرین بازدید اخیراً", 10, color = Muted) }
-            Box { VText("⋮", 25, Modifier.clickable { menu = true }, color = Muted); DropdownMenu(menu, { menu = false }) {
-                listOf("جست‌وجو در گفتگو", "پاک‌کردن تاریخچه گفتگو", "مسدودکردن مخاطب").filterNot { it == "مسدودکردن مخاطب" && chat.isGroup }.forEach { option ->
-                    DropdownMenuItem(text = { VText(option, 13) }, onClick = { menu = false; when (option) { "جست‌وجو در گفتگو" -> searchOpen = true; "پاک‌کردن تاریخچه گفتگو" -> confirm = "clear"; else -> confirm = "block" } })
-                }
-            } }
-        }
-        if (searchOpen) { Row(verticalAlignment = Alignment.CenterVertically) { VInput(search, { search = it }, "جست‌وجو در پیام‌ها", Modifier.weight(1f)); VText("×", 24, Modifier.clickable { searchOpen = false; search = "" }) } }
-        if (reply != null) Row(Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(12.dp)).padding(8.dp)) { VText("پاسخ به: ${reply!!.text}", 11, color = Muted, modifier = Modifier.weight(1f)); VText("×", 18, Modifier.clickable { reply = null }) }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
-            itemsIndexed(messages.filter { search.isBlank() || it.text.contains(search, true) }) { _, m ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (m.mine) Arrangement.Start else Arrangement.End) {
-                    Column(Modifier.widthIn(max = 290.dp).background(if (m.mine) Accent else MessageColor, RoundedCornerShape(17.dp))
-                        .clickable { selected = m }.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                        if (chat.isGroup && !m.mine) VText(m.sender, 10, color = Color(0xFFB8D0FF), bold = true)
-                        if (m.reply.isNotBlank()) VText("پاسخ: ${m.reply}", 10, color = Color.White.copy(alpha = .7f))
-                        VText(if (m.deletedForAll) "این پیام حذف شده است" else m.text, 14, color = Color.White)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                            if (m.edited) VText("ویرایش‌شده · ", 9, color = Color.White.copy(alpha = .65f))
-                            VText(m.time, 9, color = Color.White.copy(alpha = .7f))
-                            if (m.mine) VText(if (m.status >= 3) "  ✓✓" else if (m.status == 2) "  ✓✓" else "  ✓", 10, color = if (m.status >= 3) Color(0xFFB8D5FF) else Color.White.copy(alpha = .7f))
+            else -> {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp)
+                ) {
+                    items(chats, key = { it.id }) { chat ->
+                        ChatListItem(chat) {
+                            onChat(chat)
                         }
                     }
                 }
             }
         }
-        if (toast.isNotBlank()) { VText(toast, 11, color = Accent, modifier = Modifier.padding(4.dp)); LaunchedEffect(toast) { kotlinx.coroutines.delay(1800); toast = "" } }
+
+        BottomNavigation(currentPage, onPage)
+    }
+}
+
+@Composable
+private fun ChatListItem(
+    chat: ApiClient.ChatInfo,
+    onClick: () -> Unit
+) {
+    val lastMessage = when {
+        chat.lastMessageDeleted -> "این پیام حذف شده است"
+        chat.lastMessage.isNullOrBlank() -> "هنوز پیامی ارسال نشده"
+        chat.lastMessageType == "image" -> "📷 تصویر"
+        chat.lastMessageType == "file" -> "📎 فایل"
+        else -> chat.lastMessage!!
+    }
+
+    val preview = if (
+        chat.type == "group" &&
+        !chat.lastSenderName.isNullOrBlank() &&
+        chat.lastMessage.isNullOrBlank().not() &&
+        !chat.lastMessageDeleted
+    ) {
+        "${chat.lastSenderName}: $lastMessage"
+    } else {
+        lastMessage
+    }
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(SurfaceDark, RoundedCornerShape(18.dp))
+            .clickable { onClick() }
+            .padding(13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Avatar(chat.title.take(1))
+
+        Spacer(Modifier.width(12.dp))
+
+        Column(Modifier.weight(1f)) {
+            VText(
+                chat.title.ifBlank { "گفتگوی خصوصی" },
+                14,
+                bold = true,
+                maxLines = 1
+            )
+
+            Spacer(Modifier.height(5.dp))
+
+            VText(
+                preview,
+                11,
+                color = Muted,
+                maxLines = 1
+            )
+        }
+
+        Spacer(Modifier.width(8.dp))
+
+        Column(horizontalAlignment = Alignment.End) {
+            VText(
+                formatTime(chat.lastMessageAt),
+                10,
+                color = Muted
+            )
+
+            Spacer(Modifier.height(5.dp))
+
+            if (chat.type == "group") {
+                VText("${chat.memberCount} عضو", 9, color = Accent)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomNavigation(
+    currentPage: String,
+    onPage: (String) -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(SurfaceDark, RoundedCornerShape(19.dp))
+            .padding(5.dp)
+    ) {
+        listOf("گفتگوها", "مخاطبین", "تنظیمات").forEach { page ->
+            Box(
+                Modifier
+                    .weight(1f)
+                    .background(
+                        if (currentPage == page) MessageColor else Color.Transparent,
+                        RoundedCornerShape(14.dp)
+                    )
+                    .clickable { onPage(page) }
+                    .padding(vertical = 13.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                VText(
+                    page,
+                    12,
+                    bold = currentPage == page
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewChatScreen(
+    token: String,
+    onBack: () -> Unit,
+    onCreated: (Int) -> Unit
+) {
+    var group by remember { mutableStateOf(false) }
+    var title by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var membersText by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(18.dp)
+    ) {
+        Header("گفتگوی جدید", onBack)
+
+        Spacer(Modifier.height(20.dp))
+
         Row(
+            Modifier
+                .fillMaxWidth()
+                .background(SurfaceDark, RoundedCornerShape(16.dp))
+                .padding(5.dp)
+        ) {
+            listOf(false, true).forEach { isGroup ->
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .background(
+                            if (group == isGroup) Accent else Color.Transparent,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable {
+                            group = isGroup
+                            error = ""
+                        }
+                        .padding(13.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VText(
+                        if (isGroup) "گروه" else "خصوصی",
+                        13,
+                        bold = group == isGroup
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        if (group) {
+            VText("نام گروه", 13, color = Muted)
+            Spacer(Modifier.height(7.dp))
+            VInput(title, { title = it }, "نام گروه را وارد کن")
+
+            Spacer(Modifier.height(15.dp))
+
+            VText("نام کاربری اعضا", 13, color = Muted)
+            Spacer(Modifier.height(7.dp))
+            VInput(
+                membersText,
+                { membersText = it },
+                "مثلاً: user1, user2"
+            )
+
+            Spacer(Modifier.height(7.dp))
+            VText(
+                "نام‌های کاربری را با کاما از هم جدا کن.",
+                10,
+                color = Muted
+            )
+        } else {
+            VText("نام کاربری مخاطب", 13, color = Muted)
+            Spacer(Modifier.height(7.dp))
+            VInput(username, { username = it }, "مثلاً: vyro_user")
+        }
+
+        if (error.isNotBlank()) {
+            Spacer(Modifier.height(12.dp))
+            VText(error, 12, color = Color(0xFFFF7777))
+        }
+
+        Spacer(Modifier.weight(1f))
+
+        VButton(
+            if (loading) "در حال ساخت..." else if (group) "ساخت گروه" else "شروع گفتگو",
             Modifier.fillMaxWidth()
-                .padding(top = 8.dp, bottom = 12.dp)
-                .heightIn(min = 62.dp)
-                .background(SurfaceDark, RoundedCornerShape(28.dp))
-                .padding(horizontal = 10.dp, vertical = 9.dp),
+        ) {
+            if (loading) return@VButton
+
+            error = ""
+
+            if (group) {
+                val members = membersText
+                    .split(",")
+                    .map { it.trim().removePrefix("@") }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+
+                if (title.isBlank()) {
+                    error = "نام گروه را وارد کن."
+                } else if (members.isEmpty()) {
+                    error = "نام کاربری حداقل یک عضو را وارد کن."
+                } else {
+                    loading = true
+                    ApiClient.createGroup(token, title, members) { result ->
+                        loading = false
+                        result.onSuccess { onCreated(it) }
+                        result.onFailure {
+                            error = it.message ?: "ساخت گروه ناموفق بود"
+                        }
+                    }
+                }
+            } else {
+                val target = username.trim().removePrefix("@")
+
+                if (target.isBlank()) {
+                    error = "نام کاربری را وارد کن."
+                } else {
+                    loading = true
+                    ApiClient.createPrivateChat(token, target) { result ->
+                        loading = false
+                        result.onSuccess { onCreated(it) }
+                        result.onFailure {
+                            error = it.message ?: "ساخت گفتگو ناموفق بود"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatScreen(
+    chat: ApiClient.ChatInfo,
+    token: String,
+    userId: Int,
+    onBack: () -> Unit,
+    onRefreshChats: () -> Unit
+) {
+    val messages = remember(chat.id) {
+        mutableStateListOf<ApiClient.ChatMessage>()
+    }
+
+    var input by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    var sending by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+
+    fun loadMessages() {
+        loading = true
+        error = ""
+
+        ApiClient.getMessages(token, chat.id) { result ->
+            loading = false
+
+            result.onSuccess { serverMessages ->
+                messages.clear()
+                messages.addAll(serverMessages)
+            }
+
+            result.onFailure {
+                error = it.message ?: "دریافت پیام‌ها ناموفق بود"
+            }
+        }
+    }
+
+    LaunchedEffect(chat.id) {
+        loadMessages()
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp)
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 9.dp)
+                .background(SurfaceDark, RoundedCornerShape(18.dp))
+                .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // دکمه ارسال در سمت راست و دقیقاً وسط نوار قرار می‌گیرد.
+            VText(
+                "‹",
+                30,
+                Modifier.clickable { onBack() },
+                color = Muted
+            )
+
+            Spacer(Modifier.width(10.dp))
+
+            Avatar(chat.title.take(1), 40)
+
+            Spacer(Modifier.width(10.dp))
+
+            Column(Modifier.weight(1f)) {
+                VText(chat.title, 14, bold = true, maxLines = 1)
+                VText(
+                    if (chat.type == "group") "${chat.memberCount} عضو" else "گفتگوی خصوصی",
+                    10,
+                    color = Muted
+                )
+            }
+
+            VText(
+                "↻",
+                23,
+                Modifier.clickable { loadMessages() },
+                color = Muted
+            )
+        }
+
+        when {
+            loading && messages.isEmpty() -> {
+                Box(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = Accent)
+                }
+            }
+
+            error.isNotBlank() && messages.isEmpty() -> {
+                Box(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        VText(error, 12, color = Muted)
+                        Spacer(Modifier.height(10.dp))
+                        VButton("تلاش دوباره", Modifier.fillMaxWidth()) {
+                            loadMessages()
+                        }
+                    }
+                }
+            }
+
+            messages.isEmpty() -> {
+                Box(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VText("هنوز پیامی در این گفتگو نیست", 13, color = Muted)
+                }
+            }
+
+            else -> {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    reverseLayout = false,
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                    contentPadding = PaddingValues(vertical = 12.dp)
+                ) {
+                    items(messages, key = { it.id }) { message ->
+                        MessageBubble(
+                            message = message,
+                            mine = message.senderId == userId,
+                            isGroup = chat.type == "group"
+                        )
+                    }
+                }
+            }
+        }
+
+        if (error.isNotBlank() && messages.isNotEmpty()) {
+            VText(error, 10, color = Color(0xFFFF7777))
+        }
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp, bottom = 10.dp)
+                .heightIn(min = 58.dp)
+                .background(SurfaceDark, RoundedCornerShape(26.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Box(
-                Modifier.size(42.dp)
-                    .align(Alignment.CenterVertically)
+                Modifier
+                    .size(40.dp)
                     .background(Accent, CircleShape)
                     .clickable {
-                        if (input.isNotBlank()) {
-                            if (editing != null) {
-                                editing!!.text = input.trim()
-                                editing!!.edited = true
-                                editing = null
-                            } else {
-                                messages.add(ChatMessage(input.trim(), true, currentTime(), reply = reply?.text ?: ""))
+                        val content = input.trim()
+
+                        if (content.isNotBlank() && !sending) {
+                            sending = true
+                            error = ""
+
+                            ApiClient.sendMessage(
+                                token,
+                                chat.id,
+                                content
+                            ) { result ->
+                                sending = false
+
+                                result.onSuccess {
+                                    input = ""
+                                    loadMessages()
+                                    onRefreshChats()
+                                }
+
+                                result.onFailure {
+                                    error = it.message ?: "ارسال پیام ناموفق بود"
+                                }
                             }
-                            input = ""
-                            reply = null
-                            onChanged()
                         }
                     },
                 contentAlignment = Alignment.Center
-            ) { VText("➤", 18) }
+            ) {
+                VText("➤", 18)
+            }
 
             Spacer(Modifier.width(10.dp))
+
             BasicTextField(
                 value = input,
                 onValueChange = { input = it },
-                modifier = Modifier.weight(1f).heightIn(min = 34.dp).align(Alignment.CenterVertically),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 35.dp),
                 textStyle = TextStyle(
                     color = Color.White,
-                    fontSize = 14.sp,
-                    textAlign = TextAlign.Start,
-                    lineHeight = 20.sp
+                    fontSize = 14.sp
                 ),
                 decorationBox = { inner ->
-                    Box(Modifier.fillMaxWidth().heightIn(min = 34.dp), contentAlignment = Alignment.CenterStart) {
-                        if (input.isEmpty()) VText(if (editing == null) "پیامت رو بنویس..." else "ویرایش پیام...", 12, color = Muted)
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (input.isEmpty()) {
+                            VText("پیامت رو بنویس...", 12, color = Muted)
+                        }
                         inner()
                     }
                 }
             )
-            Spacer(Modifier.width(10.dp))
-            Box(
-                Modifier.size(38.dp).align(Alignment.CenterVertically)
-                    .clickable { toast = "ضبط صوت در این نسخه نمایشی است؛ برای ضبط واقعی باید مجوز و ذخیره‌سازی صوت اضافه شود." },
-                contentAlignment = Alignment.Center
-            ) { VText("●", 17, color = Muted) }
-            Spacer(Modifier.width(6.dp))
-            Box {
-                VText("＋", 25, Modifier.clickable { attach = true }, color = Muted)
-                DropdownMenu(attach, { attach = false }) {
-                    listOf("عکس و ویدئو", "فایل", "دوربین", "موقعیت مکانی").forEach { item ->
-                        DropdownMenuItem(
-                            text = { VText(item, 13) },
-                            onClick = {
-                                attach = false
-                                toast = "$item در نسخه محلی آماده‌سازی شده؛ ارسال واقعی به سرور نیاز دارد."
-                            }
-                        )
-                    }
-                }
+
+            if (sending) {
+                Spacer(Modifier.width(8.dp))
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    color = Accent,
+                    strokeWidth = 2.dp
+                )
             }
         }
     }
-    if (selected != null) AlertDialog(onDismissRequest = { selected = null }, containerColor = SurfaceDark,
-        title = { VText("عملیات پیام", 17, bold = true) }, text = { Column {
-            val options = mutableListOf("پاسخ", "بازنشر", "کپی متن")
-            if (selected!!.mine) options.add("ویرایش")
-            options.add("حذف برای خودم"); if (selected!!.mine) options.add("حذف برای همه")
-            options.forEach { action -> TextButton(onClick = {
-                val m = selected!!; selected = null
-                when (action) {
-                    "پاسخ" -> reply = m
-                    "بازنشر" -> { messages.add(ChatMessage(m.text, true, currentTime(), reply = "بازنشر از ${m.sender}")); onChanged() }
-                    "کپی متن" -> { clipboard.setText(AnnotatedString(m.text)); toast = "متن کپی شد" }
-                    "ویرایش" -> { editing = m; input = m.text }
-                    "حذف برای خودم" -> { messages.remove(m); onChanged() }
-                    "حذف برای همه" -> { m.deletedForAll = true; m.text = ""; onChanged() }
-                }
-            }) { VText(action, 13) } }
-        } }, confirmButton = { TextButton(onClick = { selected = null }) { VText("بستن") } })
-    if (confirm.isNotBlank()) AlertDialog(onDismissRequest = { confirm = "" }, containerColor = SurfaceDark,
-        title = { VText(if (confirm == "clear") "پاک‌کردن تاریخچه" else "مسدودکردن مخاطب", 17, bold = true) },
-        text = { VText(if (confirm == "clear") "تمام پیام‌های این گفتگو پاک شوند؟" else "این مخاطب از فهرست گفتگوها حذف شود؟", 13, color = Muted) },
-        confirmButton = { TextButton(onClick = { val action = confirm; confirm = ""; if (action == "clear") onClear() else onBlock() }) { VText("تأیید") } },
-        dismissButton = { TextButton(onClick = { confirm = "" }) { VText("انصراف") } })
 }
 
 @Composable
-private fun GroupInfoScreen(
-    chat: ChatPreview,
-    onBack: () -> Unit,
-    onMember: (String) -> Unit,
-    onUpdate: (String, String) -> Unit
+private fun MessageBubble(
+    message: ApiClient.ChatMessage,
+    mine: Boolean,
+    isGroup: Boolean
 ) {
-    var editing by remember { mutableStateOf(false) }
-    var name by remember(chat.id) { mutableStateOf(chat.name) }
-    var desc by remember(chat.id) { mutableStateOf(chat.description) }
-    var memberToManage by remember { mutableStateOf<String?>(null) }
-    var pendingRemoval by remember { mutableStateOf<String?>(null) }
-
-    val isOwner = chat.owner == "شما"
-    val isAdmin = isOwner || "شما" in chat.admins
-
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp)
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = if (mine) Arrangement.Start else Arrangement.End
     ) {
-        Header("اطلاعات گروه", onBack)
-        Spacer(Modifier.height(22.dp))
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Avatar(chat.initial, 76)
-        }
-        Spacer(Modifier.height(12.dp))
-        VText(chat.name, 22, modifier = Modifier.fillMaxWidth(), bold = true, maxLines = 2)
-        Spacer(Modifier.height(4.dp))
-        VText(
-            "${chat.members.size} عضو · ${chat.admins.size + 1} مدیر و مالک",
-            12, color = Muted, maxLines = 1
-        )
-        if (chat.description.isNotBlank()) {
-            Spacer(Modifier.height(8.dp))
-            VText(chat.description, 13, color = Muted, maxLines = 4)
-        }
-
-        if (isOwner) {
-            Spacer(Modifier.height(18.dp))
-            VButton("ویرایش گروه", Modifier.fillMaxWidth()) { editing = true }
-        }
-
-        Spacer(Modifier.height(20.dp))
-        VText("اعضای گروه", 16, bold = true)
-        Spacer(Modifier.height(10.dp))
-
-        LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 12.dp)
+        Column(
+            Modifier
+                .widthIn(max = 290.dp)
+                .background(
+                    if (mine) Accent else MessageColor,
+                    RoundedCornerShape(17.dp)
+                )
+                .padding(horizontal = 13.dp, vertical = 10.dp)
         ) {
-            items(chat.members.distinct(), key = { it }) { member ->
-                val memberIsOwner = member == chat.owner
-                val memberIsAdmin = member in chat.admins
-                val canManageThisMember = member != "شما" &&
-                    !memberIsOwner &&
-                    (isOwner || (isAdmin && !memberIsAdmin))
+            if (isGroup && !mine) {
+                VText(
+                    message.senderName,
+                    10,
+                    color = Color(0xFFD0E4D8),
+                    bold = true
+                )
+                Spacer(Modifier.height(4.dp))
+            }
 
-                Row(
-                    Modifier.fillMaxWidth()
-                        .background(SurfaceDark, RoundedCornerShape(16.dp))
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        Modifier.weight(1f).clickable { onMember(member) },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Avatar(member.take(1))
-                        Spacer(Modifier.width(10.dp))
-                        VText(member, 14, modifier = Modifier.weight(1f), maxLines = 1)
-                        if (memberIsOwner) {
-                            VText("مالک", 11, color = Accent, bold = true)
-                        } else if (memberIsAdmin) {
-                            VText("مدیر", 11, color = Accent, bold = true)
-                        }
-                    }
-                    if (canManageThisMember) {
-                        Spacer(Modifier.width(8.dp))
-                        VText(
-                            "⋮", 22,
-                            Modifier.clickable { memberToManage = member },
-                            color = Muted
-                        )
-                    }
+            VText(
+                when {
+                    message.isDeleted -> "این پیام حذف شده است"
+                    message.messageType == "image" -> "📷 تصویر"
+                    message.messageType == "file" -> "📎 فایل"
+                    else -> message.content
+                },
+                14,
+                color = Color.White
+            )
+
+            Spacer(Modifier.height(5.dp))
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                if (message.isEdited) {
+                    VText("ویرایش‌شده · ", 9, color = Color.White.copy(alpha = .7f))
                 }
+
+                VText(
+                    formatTime(message.createdAt),
+                    9,
+                    color = Color.White.copy(alpha = .7f)
+                )
             }
         }
-    }
-
-    if (editing) {
-        AlertDialog(
-            onDismissRequest = { editing = false },
-            containerColor = SurfaceDark,
-            title = { VText("ویرایش گروه", 17, bold = true) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    VInput(name, { name = it }, "نام گروه")
-                    VInput(desc, { desc = it }, "توضیحات گروه")
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (name.isNotBlank()) onUpdate(name.trim(), desc.trim())
-                    editing = false
-                }) { VText("ذخیره", 14) }
-            },
-            dismissButton = {
-                TextButton(onClick = { editing = false }) { VText("انصراف", 14) }
-            }
-        )
-    }
-
-    memberToManage?.let { member ->
-        val memberIsAdmin = member in chat.admins
-        AlertDialog(
-            onDismissRequest = { memberToManage = null },
-            containerColor = SurfaceDark,
-            title = { VText("مدیریت عضو", 17, bold = true) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (isOwner) {
-                        if (memberIsAdmin) {
-                            TextButton(onClick = {
-                                chat.admins.remove(member)
-                                memberToManage = null
-                            }) { VText("حذف نقش مدیر", 14) }
-                        } else {
-                            TextButton(onClick = {
-                                chat.admins.add(member)
-                                memberToManage = null
-                            }) { VText("ارتقا به مدیر", 14) }
-                        }
-                    }
-                    TextButton(onClick = {
-                        pendingRemoval = member
-                        memberToManage = null
-                    }) { VText("حذف از گروه", 14, color = Color(0xFFFF7777)) }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { memberToManage = null }) { VText("بستن", 14) }
-            }
-        )
-    }
-
-    pendingRemoval?.let { member ->
-        AlertDialog(
-            onDismissRequest = { pendingRemoval = null },
-            containerColor = SurfaceDark,
-            title = { VText("حذف عضو", 17, bold = true) },
-            text = { VText("آیا مطمئنی $member از گروه حذف شود؟", 13, color = Muted) },
-            confirmButton = {
-                TextButton(onClick = {
-                    chat.members.remove(member)
-                    chat.admins.remove(member)
-                    pendingRemoval = null
-                }) { VText("حذف", 14, color = Color(0xFFFF7777)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingRemoval = null }) { VText("انصراف", 14) }
-            }
-        )
     }
 }
 
 @Composable
-private fun ProfileScreen(name: String, own: Boolean, onBack: () -> Unit) {
+private fun ContactsScreen(
+    onBack: () -> Unit,
+    onNewChat: () -> Unit
+) {
     Column(
-        modifier = Modifier
+        Modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .padding(18.dp)
     ) {
-        Header("پروفایل", onBack)
-        Spacer(Modifier.height(35.dp))
+        Header("مخاطبین", onBack)
 
-        Avatar(name.take(1), 82)
-        Spacer(Modifier.height(14.dp))
-        VText(name, 22, bold = true)
-        Spacer(Modifier.height(4.dp))
-        VText("@${name.replace(" ", "_").lowercase()}", 12, color = Muted)
-        Spacer(Modifier.height(12.dp))
-        VText("در حال ساختن تجربه‌ای بهتر برای ارتباط", 13, color = Muted)
+        Box(
+            Modifier.weight(1f).fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                VText("مخاطبی نمایش داده نمی‌شود", 16, bold = true)
+                Spacer(Modifier.height(8.dp))
+                VText(
+                    "برای شروع گفتگو می‌توانی نام کاربری فرد را وارد کنی.",
+                    12,
+                    color = Muted
+                )
+                Spacer(Modifier.height(18.dp))
+                VButton("گفتگوی جدید", Modifier.fillMaxWidth()) {
+                    onNewChat()
+                }
+            }
+        }
+    }
+}
 
-        // فضای انعطاف‌پذیر، دکمه را به پایین صفحه منتقل می‌کند.
+@Composable
+private fun SettingsScreen(
+    displayName: String,
+    username: String,
+    onLogout: () -> Unit,
+    onBack: () -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(18.dp)
+    ) {
+        Header("تنظیمات", onBack)
+
+        Spacer(Modifier.height(24.dp))
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(SurfaceDark, RoundedCornerShape(18.dp))
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Avatar(displayName.take(1).ifBlank { "V" }, 52)
+            Spacer(Modifier.width(12.dp))
+            Column {
+                VText(displayName.ifBlank { "کاربر VYRO" }, 15, bold = true)
+                VText("@$username", 11, color = Muted)
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+
+        SettingsRow("حساب کاربری")
+        SettingsRow("حریم خصوصی و امنیت")
+        SettingsRow("اعلان‌ها")
+        SettingsRow("گفتگوها")
+        SettingsRow("زبان")
+        SettingsRow("درباره وایرو")
+
         Spacer(Modifier.weight(1f))
 
-        if (!own) {
-            VButton(
-                title = "ارسال پیام",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp)
-            ) {
-                onBack()
-            }
+        VButton("خروج از حساب کاربری", Modifier.fillMaxWidth()) {
+            onLogout()
         }
     }
 }
 
 @Composable
-private fun SettingsDetailScreen(
-    page: String,
-    language: String,
-    onLanguage: (String) -> Unit,
-    privacyValues: Map<String, String>,
-    onPrivacyChange: (String, String) -> Unit,
-    onBack: () -> Unit,
-    profileName: String,
-    onName: (String) -> Unit,
-    username: String,
-    onUsername: (String) -> Unit,
-    bio: String,
-    onBio: (String) -> Unit,
-    phone: String,
-    onPhone: (String) -> Unit
-) {
-    Column(
-        Modifier.fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        val pageTitle = if (language == "English") when (page) {
-            "حساب کاربری" -> "Account"; "حریم خصوصی و امنیت" -> "Privacy & Security"; "اعلان‌ها" -> "Notifications"
-            "گفتگوها" -> "Chats"; "زبان" -> "Language"; else -> "About VYRO"
-        } else page
-        Header(pageTitle, onBack)
-        when (page) {
-            "حساب کاربری" -> {
-                var n by remember(page) { mutableStateOf(profileName) }
-                var u by remember(page) { mutableStateOf(username) }
-                var b by remember(page) { mutableStateOf(bio) }
-                VInput(n, { n = it }, "نام نمایشی")
-                VInput(u, { u = it }, "نام کاربری با @")
-                VInput(b, { b = it }, "بیوگرافی")
-                VButton("ذخیره تغییرات", Modifier.fillMaxWidth()) {
-                    onName(n)
-                    onUsername(if (u.startsWith("@")) u else "@$u")
-                    onBio(b)
-                }
-                Spacer(Modifier.height(6.dp))
-                SettingsRow("دستگاه‌های فعال") {}
-                SettingsRow("خروج از دستگاه‌های دیگر") {}
-                SettingsRow("حذف حساب کاربری") {}
-            }
-            "حریم خصوصی و امنیت" -> {
-                val keys = listOf("phone", "photo", "last_seen", "online")
-                val titlesFa = listOf("چه کسی شماره تلفن را ببیند؟", "چه کسی عکس پروفایل را ببیند؟", "چه کسی آخرین بازدید را ببیند؟", "چه کسی وضعیت آنلاین را ببیند؟")
-                val titlesEn = listOf("Who can see my phone number?", "Who can see my profile photo?", "Who can see my last seen?", "Who can see my online status?")
-                var editingPrivacy by remember { mutableStateOf<Pair<String, String>?>(null) }
-                keys.forEachIndexed { index, key ->
-                    Column(Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(16.dp)).clickable { editingPrivacy = key to (if (language == "English") titlesEn[index] else titlesFa[index]) }.padding(14.dp)) {
-                        VText(if (language == "English") titlesEn[index] else titlesFa[index], 13, bold = true)
-                        Spacer(Modifier.height(5.dp))
-                        val currentPrivacy = privacyValues[key] ?: "مخاطبین من"
-                        VText(if (language == "English") when (currentPrivacy) { "همه" -> "Everyone"; "هیچ‌کس" -> "Nobody"; else -> "My contacts" } else currentPrivacy, 12, color = Accent)
-                    }
-                }
-                SettingsRow("فهرست مسدودشده‌ها") { }
-                if (editingPrivacy != null) {
-                    val pair = editingPrivacy!!
-                    AlertDialog(onDismissRequest = { editingPrivacy = null }, containerColor = SurfaceDark,
-                        title = { VText(pair.second, 16, bold = true) },
-                        text = { Column {
-                            listOf("همه", "مخاطبین من", "هیچ‌کس").forEach { option ->
-                                val optionLabel = if (language == "English") when (option) { "همه" -> "Everyone"; "هیچ‌کس" -> "Nobody"; else -> "My contacts" } else option
-                                Row(Modifier.fillMaxWidth().clickable { onPrivacyChange(pair.first, option); editingPrivacy = null }.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected = (privacyValues[pair.first] ?: "مخاطبین من") == option, onClick = { onPrivacyChange(pair.first, option); editingPrivacy = null })
-                                    Spacer(Modifier.width(8.dp)); VText(optionLabel, 14)
-                                }
-                            }
-                        } }, confirmButton = { TextButton(onClick = { editingPrivacy = null }) { VText(if (language == "English") "Close" else "بستن", 14) } })
-                }
-            }
-            "اعلان‌ها" -> {
-                ToggleRow("اعلان پیام‌ها")
-                ToggleRow("اعلان گروه‌ها")
-                ToggleRow("صدای اعلان‌ها")
-            }
-            "گفتگوها" -> {
-                SettingsRow("ذخیره رسانه‌ها") {}
-                SettingsRow("مدیریت داده‌ها") {}
-                SettingsRow("تاریخچه گفتگوها") {}
-            }
-            "زبان" -> {
-                VText(if (language == "English") "App language" else "زبان برنامه", 15, bold = true)
-                LanguageOption(
-                    title = "فارسی",
-                    selected = language == "فارسی",
-                    onClick = { onLanguage("فارسی") }
-                )
-                LanguageOption(
-                    title = "English",
-                    selected = language == "English",
-                    onClick = { onLanguage("English") }
-                )
-                VText(
-                    if (language == "English") "Your language preference is saved." else "زبان انتخاب‌شده ذخیره می‌شود.",
-                    11, color = Muted
-                )
-            }
-            "درباره وایرو" -> {
-                VText("VYRO", 28, bold = true)
-                VText("نسخه 1.0", 12, color = Muted)
-                VText("وایرو؛ بستری برای ارتباط ساده، سریع و امن.", 14)
-            }
-        }
-    }
-}
-
-@Composable
-private fun LanguageOption(
-    title: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
+private fun SettingsRow(title: String) {
     Row(
-        modifier = Modifier
+        Modifier
             .fillMaxWidth()
-            .background(
-                if (selected) MessageColor else SurfaceDark,
-                RoundedCornerShape(16.dp)
-            )
-            .clickable { onClick() }
-            .padding(horizontal = 15.dp, vertical = 16.dp),
+            .padding(bottom = 8.dp)
+            .background(SurfaceDark, RoundedCornerShape(15.dp))
+            .padding(15.dp),
         verticalAlignment = Alignment.CenterVertically
+    ) {
+        VText(title, 13, modifier = Modifier.weight(1f))
+        VText("‹", 21, color = Muted)
+    }
+}
+
+@Composable
+private fun Header(title: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        VText(
+            "‹",
+            31,
+            Modifier.clickable { onBack() },
+            color = Muted
+        )
+        Spacer(Modifier.width(10.dp))
+        VText(title, 20, bold = true)
+    }
+}
+
+@Composable
+private fun Avatar(text: String, size: Int = 46) {
+    Box(
+        Modifier
+            .size(size.dp)
+            .background(MessageColor, CircleShape),
+        contentAlignment = Alignment.Center
     ) {
         VText(
-            title,
-            14,
-            modifier = Modifier.weight(1f),
-            bold = selected
+            text.ifBlank { "?" }.take(1),
+            (size / 2.4f).toInt(),
+            bold = true
         )
-
-        if (selected) {
-            VText("✓", 17, color = Accent, bold = true)
-        }
     }
 }
 
-@Composable
-private fun ToggleRow(title: String) {
-    var enabled by remember { mutableStateOf(true) }
-    Row(
-        Modifier.fillMaxWidth()
-            .background(SurfaceDark, RoundedCornerShape(16.dp))
-            .clickable { enabled = !enabled }
-            .padding(horizontal = 15.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        VText(title, 14, modifier = Modifier.weight(1f))
-        VText(if (enabled) "روشن" else "خاموش", 12, color = if (enabled) Accent else Muted)
-    }
-}
-
-@Composable
-private fun SettingsRow(title: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth()
-            .heightIn(min = 54.dp)
-            .background(SurfaceDark, RoundedCornerShape(16.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 15.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        VText(title, 14, modifier = Modifier.weight(1f), maxLines = 2)
-        Spacer(Modifier.width(8.dp))
-        VText("‹", 22, color = Muted)
-    }
-}
-
-@Composable private fun Header(title: String, onBack: () -> Unit) { Row(verticalAlignment = Alignment.CenterVertically) { VText("‹", 32, Modifier.clickable { onBack() }); Spacer(Modifier.width(10.dp)); VText(title, 21, bold = true) } }
-@Composable private fun Avatar(text: String, size: Int = 46) { Box(Modifier.size(size.dp).background(MessageColor, CircleShape), contentAlignment = Alignment.Center) { VText(text.take(1), (size / 2.4f).toInt(), bold = true) } }
 @Composable
 private fun VText(
     text: String,
@@ -791,7 +1003,6 @@ private fun VText(
     bold: Boolean = false,
     maxLines: Int = Int.MAX_VALUE
 ) {
-    val direction = LocalLayoutDirection.current
     Text(
         text = text,
         modifier = modifier,
@@ -799,8 +1010,70 @@ private fun VText(
         fontSize = size.sp,
         fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
         maxLines = maxLines,
-        textAlign = if (direction == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
+        overflow = TextOverflow.Ellipsis
     )
 }
-@Composable private fun VInput(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier) { BasicTextField(value, onChange, modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(15.dp)).padding(14.dp), textStyle = TextStyle(color = Color.White, fontSize = 14.sp), decorationBox = { inner -> Box { if (value.isEmpty()) VText(hint, 13, color = Muted); inner() } }) }
-@Composable private fun VButton(title: String, modifier: Modifier = Modifier, onClick: () -> Unit) { Box(modifier.background(Accent, RoundedCornerShape(16.dp)).clickable { onClick() }.padding(15.dp), contentAlignment = Alignment.Center) { VText(title, 14, bold = true) } }
+
+@Composable
+private fun VInput(
+    value: String,
+    onChange: (String) -> Unit,
+    hint: String
+) {
+    BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(SurfaceDark, RoundedCornerShape(15.dp))
+            .padding(15.dp),
+        textStyle = TextStyle(
+            color = Color.White,
+            fontSize = 14.sp
+        ),
+        decorationBox = { inner ->
+            Box {
+                if (value.isEmpty()) {
+                    VText(hint, 13, color = Muted)
+                }
+                inner()
+            }
+        }
+    )
+}
+
+@Composable
+private fun VButton(
+    title: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier
+            .background(Accent, RoundedCornerShape(15.dp))
+            .clickable { onClick() }
+            .padding(15.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        VText(title, 14, bold = true)
+    }
+}
+
+private fun formatTime(value: String?): String {
+    if (value.isNullOrBlank() || value == "null") return ""
+
+    return try {
+        val input = SimpleDateFormat(
+            "yyyy-MM-dd HH:mm:ss",
+            Locale.US
+        )
+        val date = input.parse(value) ?: return value
+
+        SimpleDateFormat(
+            "HH:mm",
+            Locale.getDefault()
+        ).format(date)
+    } catch (_: Exception) {
+        value
+    }
+}

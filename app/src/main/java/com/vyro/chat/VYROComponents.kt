@@ -18,11 +18,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val VBackground = Color(0xFF0D0D0F)
-private val VSurface = Color(0xFF19191D)
-private val VAccent = Color(0xFF4785FF)
-private val VMuted = Color(0xFF92929B)
-private val VMessage = Color(0xFF24242B)
+private val VBackground = Color(0xFF080A09)
+private val VSurface = Color(0xFF14251E)
+private val VAccent = Color(0xFF36745C)
+private val VMuted = Color(0xFFA5AEA9)
+private val VMessage = Color(0xFF285B4A)
 
 private data class DemoMessage(
     val text: String,
@@ -56,9 +56,9 @@ private val demoUsers = listOf(
 )
 
 private val senderColors = mapOf(
-    "علی" to Color(0xFF58A6FF),
-    "علی رضایی" to Color(0xFF58A6FF),
-    "محمد" to Color(0xFF55D6A0),
+    "علی" to Color(0xFF8FC7A9),
+    "علی رضایی" to Color(0xFF8FC7A9),
+    "محمد" to Color(0xFF75B99A),
     "امیر" to Color(0xFFFFB45C),
     "سارا" to Color(0xFFD58BFF)
 )
