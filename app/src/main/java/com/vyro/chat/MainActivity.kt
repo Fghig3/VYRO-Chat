@@ -2,9 +2,17 @@
 package com.vyro.chat
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,23 +21,34 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -43,6 +62,113 @@ private val OtherMessageColor = Color(0xFF202B25)
 private val ErrorColor = Color(0xFFFF7777)
 
 private const val SESSION_PREFS = "vyro_session"
+private const val API_BASE_URL = "http://192.168.43.249/vyro-api/"
+
+
+private var activeLanguage by mutableStateOf("fa")
+
+private fun localizedText(value: String): String {
+    if (activeLanguage != "en") return value
+    val translations = mapOf(
+        "گفتگوها" to "Chats", "مخاطبین" to "Contacts", "تنظیمات" to "Settings",
+        "حساب کاربری" to "Account", "پروفایل" to "Profile", "پروفایل من" to "My profile",
+        "حریم خصوصی و امنیت" to "Privacy & Security", "اعلان‌ها" to "Notifications",
+        "زبان" to "Language", "درباره وایرو" to "About VYRO", "اصلی" to "Main",
+        "خصوصی" to "Private", "گروه" to "Group", "گفتگوی جدید" to "New chat",
+        "گفتگوی خصوصی" to "Private chat", "نام کاربری مخاطب" to "Contact username",
+        "نام گروه" to "Group name", "نام کاربری اعضا" to "Members' usernames",
+        "ساخت گروه" to "Create group", "شروع گفتگو" to "Start chat",
+        "گفتگوی جدید" to "New chat", "شروع گفتگوی جدید" to "Start a new chat",
+        "هنوز گفتگویی نداری" to "No chats yet",
+        "برای شروع، یک گفتگوی جدید بساز." to "Create a new chat to get started.",
+        "ارتباط ساده، سریع و امن" to "Simple, fast and secure communication",
+        "تلاش دوباره" to "Try again", "مخاطبی نمایش داده نمی‌شود" to "No contacts to display",
+        "افرادی که می‌توانی با آن‌ها گفتگو کنی" to "People you can chat with",
+        "برای شروع گفتگو، نام کاربری فرد را وارد کن." to "Search by username to start a chat.",
+        "پروفایل عمومی" to "Public profile", "شروع گفتگو با این کاربر" to "Start chat",
+        "نام نمایشی" to "Display name", "نام کاربری" to "Username",
+        "شماره تلفن (اختیاری)" to "Phone number (optional)", "شماره تلفن" to "Phone number",
+        "درباره من" to "About me", "ذخیره تغییرات" to "Save changes",
+        "در حال ذخیره..." to "Saving...", "در حال آپلود تصویر..." to "Uploading image...",
+        "برای تغییر عکس پروفایل لمس کن" to "Tap to change profile photo",
+        "عکس پروفایل با موفقیت تغییر کرد." to "Profile photo updated successfully.",
+        "اطلاعات پروفایل با موفقیت ذخیره شد." to "Profile saved successfully.",
+        "حذف برای من" to "Delete for me", "حذف برای همه" to "Delete for everyone",
+        "ویرایش پیام" to "Edit message", "عملیات پیام" to "Message actions",
+        "بستن" to "Close", "انصراف" to "Cancel", "ذخیره" to "Save",
+        "حذف" to "Delete", "پیامت رو بنویس..." to "Write a message...",
+        "هنوز پیامی در این گفتگو نیست" to "No messages in this chat yet",
+        "این پیام حذف شده است" to "This message was deleted",
+        "این پیام از گفتگوی تمام اعضا حذف می‌شود." to "This message will be deleted for everyone.",
+        "این پیام فقط از گفتگوی شما حذف می‌شود." to "This message will be deleted only for you.",
+        "ویرایش‌شده · " to "Edited · ", "اعضای گروه" to "Group members",
+        "مالک" to "Owner", "مدیریت" to "Admin",
+        "مدیریت حساب و تنظیمات برنامه" to "Manage your account and app settings",
+        "خروج از حساب کاربری" to "Log out", "پروفایل من" to "My profile",
+        "زبان برنامه" to "App language", "فارسی" to "Persian", "انگلیسی" to "English",
+        "فارسی — زبان فعلی" to "Persian — current language",
+        "پشتیبانی از زبان‌های دیگر در نسخه‌های آینده" to "More languages may be added later",
+        "VYRO Chat" to "VYRO Chat", "محصولی از مجموعه VYRO" to "A product by VYRO",
+        "ارتباط حساب با سرور" to "Account-server connection",
+        "مدیریت نشست ورود" to "Manage login session",
+        "خروج از حساب در بخش حساب کاربری" to "Log out from the Account section",
+        "اعلان پیام‌های جدید" to "New message notifications",
+        "صدای اعلان" to "Notification sound", "لرزش" to "Vibration",
+        "نمایش پیش‌نمایش پیام" to "Show message preview",
+        "اسکرول خودکار پیام‌ها" to "Auto-scroll messages",
+        "امنیت حساب و حریم خصوصی در VYRO" to "VYRO account security and privacy",
+        "ارتباط ساده، سریع و امن" to "Simple, fast and secure communication",
+        "برای خروج، دوباره دکمه برگشت را بزنید" to "Press back again to exit",
+        "دریافت گفتگوها ناموفق بود" to "Could not load chats",
+        "دریافت پیام‌ها ناموفق بود" to "Could not load messages",
+        "ارسال پیام ناموفق بود" to "Could not send message",
+        "دریافت پروفایل ناموفق بود" to "Could not load profile",
+        "ذخیره اطلاعات ناموفق بود" to "Could not save profile",
+        "آپلود عکس ناموفق بود" to "Could not upload photo",
+        "عکس پروفایل" to "Profile photo",
+        "جست‌وجوی نام یا نام کاربری..." to "Search name or username...",
+        "نتیجه‌ای پیدا نشد" to "No results found",
+        "در حال جست‌وجو..." to "Searching...",
+        "هنوز پیامی ارسال نشده" to "No messages sent yet",
+        "نام گروه را وارد کن" to "Enter a group name",
+        "مثلاً: user1, user2" to "Example: user1, user2",
+        "نام‌های کاربری را با کاما جدا کن." to "Separate usernames with commas.",
+        "مثلاً: vyro_user" to "Example: vyro_user",
+        "در حال ساخت..." to "Creating...",
+        "نام گروه را وارد کن." to "Enter a group name.",
+        "نام کاربری حداقل یک عضو را وارد کن." to "Enter at least one member username.",
+        "ساخت گروه ناموفق بود" to "Could not create group",
+        "نام کاربری را وارد کن." to "Enter a username.",
+        "ساخت گفتگو ناموفق بود" to "Could not create chat",
+        "متن جدید پیام..." to "New message text...",
+        "ویرایش پیام ناموفق بود" to "Could not edit message",
+        "حذف پیام ناموفق بود" to "Could not delete message",
+        "در حال حذف..." to "Deleting...",
+        "دریافت گفتگو ناموفق بود" to "Could not load chat",
+        "شروع گفتگو ناموفق بود" to "Could not start chat",
+        "درباره VYRO" to "About VYRO",
+        "زبان موردنظر را انتخاب کن" to "Choose your preferred language",
+        "کاربر VYRO" to "VYRO user",
+        "خواندن تصویر ناموفق بود" to "Could not read image",
+        "حجم تصویر نباید بیشتر از ۵ مگابایت باشد." to "Image must be 5 MB or smaller.",
+        "فرمت تصویر باید JPG، PNG یا WebP باشد." to "Image must be JPG, PNG, or WebP.",
+        "چند کلمه درباره خودت..." to "A few words about you...",
+        "نام نمایشی نمی‌تواند خالی باشد." to "Display name cannot be empty.",
+        "نام نمایشی نباید بیشتر از ۱۰۰ کاراکتر باشد." to "Display name cannot exceed 100 characters.",
+        "نام کاربری باید ۳ تا ۵۰ کاراکتر و فقط شامل حروف انگلیسی، عدد یا _ باشد." to "Username must be 3–50 characters and contain only English letters, numbers, or underscores.",
+        "شماره تلفن نباید بیشتر از ۲۰ کاراکتر باشد." to "Phone number cannot exceed 20 characters.",
+        "بیو نباید بیشتر از ۵۰۰ کاراکتر باشد." to "Bio cannot exceed 500 characters.",
+        "جست‌وجوی مخاطبین ناموفق بود" to "Could not search contacts",
+        "برای پیدا کردن افراد، نام یا نام کاربری را جست‌وجو کن." to "Search by name or username to find people.",
+        "آپلود عکس گروه ناموفق بود" to "Could not upload group photo",
+        "این پیام حذف شده است" to "This message was deleted",
+        "📷 تصویر" to "📷 Photo",
+        "📎 فایل" to "📎 File",
+        "گفتگوی خصوصی" to "Private chat",
+        "این پیام حذف شده است" to "This message was deleted"
+    )
+    return translations[value] ?: value
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -76,6 +202,14 @@ fun VYROApp() {
         )
     }
 
+    var language by remember {
+        mutableStateOf(prefs.getString("language", "fa") ?: "fa")
+    }
+
+    SideEffect {
+        activeLanguage = language
+    }
+
     var token by remember {
         mutableStateOf(prefs.getString("token", null) ?: "")
     }
@@ -104,6 +238,10 @@ fun VYROApp() {
         mutableStateOf<ApiClient.ChatInfo?>(null)
     }
 
+    var publicProfileUsername by remember {
+        mutableStateOf<String?>(null)
+    }
+
     var currentPage by remember {
         mutableStateOf("گفتگوها")
     }
@@ -124,6 +262,10 @@ fun VYROApp() {
         mutableStateOf("")
     }
 
+    var lastBackPress by remember {
+        mutableLongStateOf(0L)
+    }
+
     fun saveSession(result: ApiClient.LoginResult) {
         token = result.token
         userId = result.userId
@@ -139,7 +281,7 @@ fun VYROApp() {
     }
 
     fun logout() {
-        prefs.edit().clear().apply()
+        prefs.edit().clear().putString("language", language).apply()
 
         token = ""
         userId = 0
@@ -148,6 +290,7 @@ fun VYROApp() {
 
         chats.clear()
         selectedChat = null
+        publicProfileUsername = null
         showNewChat = false
         currentPage = "گفتگوها"
         settingsPage = "اصلی"
@@ -174,12 +317,62 @@ fun VYROApp() {
         }
     }
 
+    BackHandler(enabled = token.isNotBlank()) {
+        when {
+            publicProfileUsername != null -> {
+                publicProfileUsername = null
+            }
+
+            selectedChat != null -> {
+                selectedChat = null
+                refreshChats()
+            }
+
+            showNewChat -> {
+                showNewChat = false
+            }
+
+            currentPage == "تنظیمات" &&
+                settingsPage != "اصلی" -> {
+
+                settingsPage = when (settingsPage) {
+                    "پروفایل" -> "حساب کاربری"
+                    else -> "اصلی"
+                }
+            }
+
+            currentPage != "گفتگوها" -> {
+                currentPage = "گفتگوها"
+                settingsPage = "اصلی"
+            }
+
+            else -> {
+                val now = SystemClock.elapsedRealtime()
+
+                if (now - lastBackPress < 2000L) {
+                    (context as? ComponentActivity)?.finish()
+                } else {
+                    lastBackPress = now
+
+                    Toast.makeText(
+                        context,
+                        localizedText("برای خروج، دوباره دکمه برگشت را بزنید"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
     LaunchedEffect(token) {
         if (token.isNotBlank()) {
             refreshChats()
         }
     }
 
+    CompositionLocalProvider(
+        LocalLayoutDirection provides if (language == "fa") LayoutDirection.Rtl else LayoutDirection.Ltr
+    ) {
     Surface(
         modifier = Modifier
             .fillMaxSize()
@@ -190,6 +383,34 @@ fun VYROApp() {
             token.isBlank() -> {
                 LoginScreen(
                     onLoginSuccess = { saveSession(it) }
+                )
+            }
+
+            publicProfileUsername != null -> {
+                PublicUserProfileScreen(
+                    token = token,
+                    username = publicProfileUsername!!,
+                    onBack = { publicProfileUsername = null },
+                    onStartChat = { targetUsername ->
+                        ApiClient.createPrivateChat(token, targetUsername) { result ->
+                            result.onSuccess { chatId ->
+                                publicProfileUsername = null
+                                ApiClient.getChats(token) { chatsResult ->
+                                    chatsResult.onSuccess { serverChats ->
+                                        chats.clear()
+                                        chats.addAll(serverChats)
+                                        selectedChat = serverChats.firstOrNull { it.id == chatId }
+                                    }
+                                    chatsResult.onFailure {
+                                        chatError = it.message ?: "دریافت گفتگو ناموفق بود"
+                                    }
+                                }
+                            }
+                            result.onFailure {
+                                chatError = it.message ?: "شروع گفتگو ناموفق بود"
+                            }
+                        }
+                    }
                 )
             }
 
@@ -204,6 +425,9 @@ fun VYROApp() {
                     },
                     onRefreshChats = {
                         refreshChats()
+                    },
+                    onOpenProfile = { target ->
+                        if (!target.isNullOrBlank()) publicProfileUsername = target
                     }
                 )
             }
@@ -249,9 +473,9 @@ fun VYROApp() {
                         when (currentPage) {
                             "مخاطبین" -> {
                                 ContactsScreen(
-                                    onNewChat = {
-                                        showNewChat = true
-                                    }
+                                    token = token,
+                                    onNewChat = { showNewChat = true },
+                                    onOpenProfile = { publicProfileUsername = it }
                                 )
                             }
 
@@ -267,6 +491,27 @@ fun VYROApp() {
                                     displayName = displayName,
                                     username = username,
                                     userId = userId,
+                                    token = token,
+                                    language = language,
+                                    onLanguageChange = { selected ->
+                                        language = selected
+                                        prefs.edit().putString("language", selected).apply()
+                                    },
+                                    onProfileUpdated = { profile ->
+                                        displayName = profile.displayName
+                                        username = profile.username
+
+                                        prefs.edit()
+                                            .putString(
+                                                "display_name",
+                                                profile.displayName
+                                            )
+                                            .putString(
+                                                "username",
+                                                profile.username
+                                            )
+                                            .apply()
+                                    },
                                     onLogout = {
                                         logout()
                                     }
@@ -306,6 +551,7 @@ fun VYROApp() {
                 }
             }
         }
+    }
     }
 }
 
@@ -368,7 +614,7 @@ private fun HomeScreen(
 
         VText(
             if (displayName.isNotBlank()) {
-                "سلام $displayName"
+                if (activeLanguage == "en") "Hello $displayName" else "سلام $displayName"
             } else {
                 "ارتباط ساده، سریع و امن"
             },
@@ -518,7 +764,7 @@ private fun ChatListItem(
             .padding(13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Avatar(chat.title.take(1))
+        ProfileAvatar(\n            avatarUrl = chat.avatarUrl ?: chat.otherUserAvatarUrl,\n            fallback = chat.title.take(1),\n            size = 52\n        )
 
         Spacer(Modifier.width(12.dp))
 
@@ -557,13 +803,6 @@ private fun ChatListItem(
 
             Spacer(Modifier.height(5.dp))
 
-            if (chat.type == "group") {
-                VText(
-                    "${chat.memberCount} عضو",
-                    9,
-                    color = Accent
-                )
-            }
         }
     }
 }
@@ -576,32 +815,20 @@ private fun BottomNavigation(
     Row(
         Modifier
             .fillMaxWidth()
-            .background(
-                SurfaceDark,
-                RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-            )
-            .padding(horizontal = 7.dp, vertical = 7.dp)
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .background(SurfaceDark, RoundedCornerShape(50.dp))
+            .padding(horizontal = 7.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        listOf(
-            "گفتگوها",
-            "مخاطبین",
-            "تنظیمات"
-        ).forEach { page ->
-
+        listOf("گفتگوها", "مخاطبین", "تنظیمات").forEach { page ->
             Box(
                 Modifier
                     .weight(1f)
                     .background(
-                        if (currentPage == page) {
-                            OtherMessageColor
-                        } else {
-                            Color.Transparent
-                        },
-                        RoundedCornerShape(14.dp)
+                        if (currentPage == page) Accent else Color.Transparent,
+                        RoundedCornerShape(40.dp)
                     )
-                    .clickable {
-                        onPage(page)
-                    }
+                    .clickable { onPage(page) }
                     .padding(vertical = 13.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -609,11 +836,7 @@ private fun BottomNavigation(
                     page,
                     12,
                     bold = currentPage == page,
-                    color = if (currentPage == page) {
-                        Color.White
-                    } else {
-                        Muted
-                    }
+                    color = if (currentPage == page) Color.White else Muted
                 )
             }
         }
@@ -799,7 +1022,8 @@ private fun ChatScreen(
     token: String,
     userId: Int,
     onBack: () -> Unit,
-    onRefreshChats: () -> Unit
+    onRefreshChats: () -> Unit,
+    onOpenProfile: (String?) -> Unit
 ) {
     val messages = remember(chat.id) {
         mutableStateListOf<ApiClient.ChatMessage>()
@@ -824,6 +1048,67 @@ private fun ChatScreen(
     var editText by remember { mutableStateOf("") }
     var actionLoading by remember { mutableStateOf(false) }
     var deleteForEveryone by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var groupAvatarUrl by remember(chat.id) {
+        mutableStateOf(chat.avatarUrl)
+    }
+    var uploadingGroupAvatar by remember { mutableStateOf(false) }
+
+    val groupAvatarPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null && chat.type == "group" && !uploadingGroupAvatar) {
+            scope.launch {
+                try {
+                    val imageData = withContext(Dispatchers.IO) {
+                        val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+                        val bytes = context.contentResolver.openInputStream(uri)
+                            ?.use { it.readBytes() }
+                            ?: throw Exception("خواندن تصویر ناموفق بود")
+                        mime to bytes
+                    }
+
+                    if (imageData.second.size > 5 * 1024 * 1024) {
+                        error = "حجم تصویر نباید بیشتر از ۵ مگابایت باشد."
+                        return@launch
+                    }
+
+                    val mimeType = imageData.first.lowercase()
+                    val extension = when (mimeType) {
+                        "image/png" -> "png"
+                        "image/webp" -> "webp"
+                        "image/jpeg", "image/jpg" -> "jpg"
+                        else -> {
+                            error = "فرمت تصویر باید JPG، PNG یا WebP باشد."
+                            return@launch
+                        }
+                    }
+
+                    uploadingGroupAvatar = true
+                    ApiClient.uploadGroupAvatar(
+                        token,
+                        chat.id,
+                        "group_avatar.$extension",
+                        mimeType,
+                        imageData.second
+                    ) { result ->
+                        uploadingGroupAvatar = false
+                        result.onSuccess {
+                            groupAvatarUrl = it
+                            onRefreshChats()
+                        }
+                        result.onFailure {
+                            error = it.message ?: "آپلود عکس گروه ناموفق بود"
+                        }
+                    }
+                } catch (e: Exception) {
+                    error = e.message ?: "خواندن تصویر ناموفق بود"
+                }
+            }
+        }
+    }
 
     fun loadMessages() {
         if (requestRunning) return
@@ -863,23 +1148,34 @@ private fun ChatScreen(
         }
     }
 
-    // منوی عملیات پیام
     if (showActions && selectedMessage != null) {
         val message = selectedMessage!!
         val mine = message.senderId == userId
 
-        AlertDialog(
+        Dialog(
             onDismissRequest = {
                 showActions = false
-            },
-            containerColor = SurfaceDark,
-            title = {
-                Text("عملیات پیام", color = Color.White)
-            },
-            text = {
+            }
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 270.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = SurfaceDark
+            ) {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
+                    VText(
+                        "عملیات پیام",
+                        16,
+                        bold = true
+                    )
+
+                    Spacer(Modifier.height(5.dp))
+
                     if (
                         mine &&
                         message.messageType == "text" &&
@@ -893,7 +1189,10 @@ private fun ChatScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("ویرایش پیام", color = Color.White)
+                            Text(
+                                localizedText("ویرایش پیام"),
+                                color = Color.White
+                            )
                         }
                     }
 
@@ -905,7 +1204,10 @@ private fun ChatScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("حذف برای من", color = Color.White)
+                        Text(
+                            localizedText("حذف برای من"),
+                            color = Color.White
+                        )
                     }
 
                     if (mine && !message.isDeleted) {
@@ -917,186 +1219,240 @@ private fun ChatScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("حذف برای همه", color = ErrorColor)
+                            Text(
+                                localizedText("حذف برای همه"),
+                                color = ErrorColor
+                            )
                         }
                     }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showActions = false
+
+                    TextButton(
+                        onClick = {
+                            showActions = false
+                        },
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text(localizedText("بستن"), color = Muted)
                     }
-                ) {
-                    Text("بستن", color = Muted)
                 }
             }
-        )
+        }
     }
 
-    // پنجره ویرایش پیام
     if (showEditDialog && selectedMessage != null) {
-        AlertDialog(
+        Dialog(
             onDismissRequest = {
-                if (!actionLoading) showEditDialog = false
-            },
-            containerColor = SurfaceDark,
-            title = {
-                Text("ویرایش پیام", color = Color.White)
-            },
-            text = {
-                BasicTextField(
-                    value = editText,
-                    onValueChange = { editText = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            SurfaceLight,
-                            RoundedCornerShape(12.dp)
-                        )
-                        .padding(14.dp),
-                    textStyle = TextStyle(
-                        color = Color.White,
-                        fontSize = 14.sp
-                    ),
-                    decorationBox = { inner ->
-                        Box {
-                            if (editText.isEmpty()) {
-                                Text(
-                                    "متن جدید پیام...",
-                                    color = Muted
-                                )
-                            }
-                            inner()
-                        }
-                    }
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !actionLoading && editText.trim().isNotEmpty(),
-                    onClick = {
-                        val message = selectedMessage
-                            ?: return@TextButton
-
-                        val newContent = editText.trim()
-
-                        actionLoading = true
-
-                        ApiClient.editMessage(
-                            token,
-                            message.id,
-                            newContent
-                        ) { result ->
-                            actionLoading = false
-
-                            result.onSuccess {
-                                showEditDialog = false
-                                selectedMessage = null
-                                loadMessages()
-                                onRefreshChats()
-                            }
-
-                            result.onFailure {
-                                error = it.message
-                                    ?: "ویرایش پیام ناموفق بود"
-                            }
-                        }
-                    }
-                ) {
-                    Text(
-                        if (actionLoading) "در حال ذخیره..." else "ذخیره",
-                        color = Accent
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !actionLoading,
-                    onClick = {
-                        showEditDialog = false
-                    }
-                ) {
-                    Text("انصراف", color = Muted)
+                if (!actionLoading) {
+                    showEditDialog = false
                 }
             }
-        )
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 290.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = SurfaceDark
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp)
+                ) {
+                    VText(
+                        "ویرایش پیام",
+                        16,
+                        bold = true
+                    )
+
+                    Spacer(Modifier.height(15.dp))
+
+                    BasicTextField(
+                        value = editText,
+                        onValueChange = {
+                            editText = it
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                SurfaceLight,
+                                RoundedCornerShape(12.dp)
+                            )
+                            .padding(13.dp),
+                        textStyle = TextStyle(
+                            color = Color.White,
+                            fontSize = 14.sp
+                        ),
+                        decorationBox = { inner ->
+                            Box {
+                                if (editText.isEmpty()) {
+                                    Text(
+                                        localizedText("متن جدید پیام..."),
+                                        color = Muted,
+                                        fontSize = 13.sp
+                                    )
+                                }
+
+                                inner()
+                            }
+                        }
+                    )
+
+                    Spacer(Modifier.height(16.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            enabled = !actionLoading,
+                            onClick = {
+                                showEditDialog = false
+                            }
+                        ) {
+                            Text(localizedText("انصراف"), color = Muted)
+                        }
+
+                        TextButton(
+                            enabled = !actionLoading &&
+                                editText.trim().isNotEmpty(),
+                            onClick = {
+                                val message = selectedMessage
+                                    ?: return@TextButton
+
+                                val newContent = editText.trim()
+
+                                actionLoading = true
+
+                                ApiClient.editMessage(
+                                    token,
+                                    message.id,
+                                    newContent
+                                ) { result ->
+                                    actionLoading = false
+
+                                    result.onSuccess {
+                                        showEditDialog = false
+                                        selectedMessage = null
+                                        loadMessages()
+                                        onRefreshChats()
+                                    }
+
+                                    result.onFailure {
+                                        error = it.message
+                                            ?: "ویرایش پیام ناموفق بود"
+                                    }
+                                }
+                            }
+                        ) {
+                            Text(
+                                localizedText(
+                                    if (actionLoading) "در حال ذخیره..." else "ذخیره"
+                                ),
+                                color = Accent
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    // تأیید حذف پیام
     if (showDeleteDialog && selectedMessage != null) {
-        AlertDialog(
+        Dialog(
             onDismissRequest = {
-                if (!actionLoading) showDeleteDialog = false
-            },
-            containerColor = SurfaceDark,
-            title = {
-                Text(
-                    if (deleteForEveryone) {
-                        "حذف برای همه"
-                    } else {
-                        "حذف برای من"
-                    },
-                    color = Color.White
-                )
-            },
-            text = {
-                Text(
-                    if (deleteForEveryone) {
-                        "این پیام از گفتگوی تمام اعضا حذف می‌شود."
-                    } else {
-                        "این پیام فقط از گفتگوی شما حذف می‌شود."
-                    },
-                    color = Muted
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !actionLoading,
-                    onClick = {
-                        val message = selectedMessage
-                            ?: return@TextButton
-
-                        actionLoading = true
-
-                        ApiClient.deleteMessage(
-                            token,
-                            message.id,
-                            deleteForEveryone
-                        ) { result ->
-                            actionLoading = false
-
-                            result.onSuccess {
-                                showDeleteDialog = false
-                                selectedMessage = null
-                                loadMessages()
-                                onRefreshChats()
-                            }
-
-                            result.onFailure {
-                                error = it.message
-                                    ?: "حذف پیام ناموفق بود"
-                            }
-                        }
-                    }
-                ) {
-                    Text(
-                        if (actionLoading) "در حال حذف..." else "حذف",
-                        color = ErrorColor
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !actionLoading,
-                    onClick = {
-                        showDeleteDialog = false
-                    }
-                ) {
-                    Text("انصراف", color = Muted)
+                if (!actionLoading) {
+                    showDeleteDialog = false
                 }
             }
-        )
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 280.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = SurfaceDark
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp)
+                ) {
+                    VText(
+                        if (deleteForEveryone) {
+                            "حذف برای همه"
+                        } else {
+                            "حذف برای من"
+                        },
+                        16,
+                        bold = true
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+
+                    VText(
+                        if (deleteForEveryone) {
+                            "این پیام از گفتگوی تمام اعضا حذف می‌شود."
+                        } else {
+                            "این پیام فقط از گفتگوی شما حذف می‌شود."
+                        },
+                        12,
+                        color = Muted
+                    )
+
+                    Spacer(Modifier.height(15.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            enabled = !actionLoading,
+                            onClick = {
+                                showDeleteDialog = false
+                            }
+                        ) {
+                            Text(localizedText("انصراف"), color = Muted)
+                        }
+
+                        TextButton(
+                            enabled = !actionLoading,
+                            onClick = {
+                                val message = selectedMessage
+                                    ?: return@TextButton
+
+                                actionLoading = true
+
+                                ApiClient.deleteMessage(
+                                    token,
+                                    message.id,
+                                    deleteForEveryone
+                                ) { result ->
+                                    actionLoading = false
+
+                                    result.onSuccess {
+                                        showDeleteDialog = false
+                                        selectedMessage = null
+                                        loadMessages()
+                                        onRefreshChats()
+                                    }
+
+                                    result.onFailure {
+                                        error = it.message
+                                            ?: "حذف پیام ناموفق بود"
+                                    }
+                                }
+                            }
+                        ) {
+                            Text(
+                                localizedText(
+                                    if (actionLoading) "در حال حذف..." else "حذف"
+                                ),
+                                color = ErrorColor
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     Column(
@@ -1114,7 +1470,7 @@ private fun ChatScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             VText(
-                "‹",
+                if (activeLanguage == "fa") "›" else "‹",
                 30,
                 Modifier.clickable { onBack() },
                 color = Muted
@@ -1122,11 +1478,32 @@ private fun ChatScreen(
 
             Spacer(Modifier.width(10.dp))
 
-            Avatar(chat.title.take(1), 40)
+            Box(
+                Modifier.clickable {
+                    if (chat.type == "group") {
+                        if (!uploadingGroupAvatar) groupAvatarPicker.launch("image/*")
+                    } else {
+                        onOpenProfile(chat.otherUsername)
+                    }
+                }
+            ) {
+                ProfileAvatar(
+                    avatarUrl = groupAvatarUrl ?: chat.otherUserAvatarUrl,
+                    fallback = chat.title.take(1),
+                    size = 40
+                )
+            }
 
             Spacer(Modifier.width(10.dp))
 
-            Column(Modifier.weight(1f)) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clickable {
+                        if (chat.type == "private") onOpenProfile(chat.otherUsername)
+                        else if (!uploadingGroupAvatar) groupAvatarPicker.launch("image/*")
+                    }
+            ) {
                 VText(
                     chat.title,
                     14,
@@ -1135,8 +1512,10 @@ private fun ChatScreen(
                 )
 
                 VText(
-                    if (chat.type == "group") {
-                        "${chat.memberCount} عضو"
+                    if (uploadingGroupAvatar) {
+                        "در حال آپلود تصویر..."
+                    } else if (chat.type == "group") {
+                        if (activeLanguage == "en") "${chat.memberCount} members" else "${chat.memberCount} عضو"
                     } else {
                         "گفتگوی خصوصی"
                     },
@@ -1331,6 +1710,7 @@ private fun MessageBubble(
         Column(
             Modifier
                 .widthIn(max = 290.dp)
+                .wrapContentWidth()
                 .background(
                     if (mine) OwnMessageColor else OtherMessageColor,
                     RoundedCornerShape(17.dp)
@@ -1376,7 +1756,7 @@ private fun MessageBubble(
             Spacer(Modifier.height(5.dp))
 
             Row(
-                Modifier.fillMaxWidth(),
+                modifier = Modifier.align(Alignment.End),
                 horizontalArrangement = Arrangement.End
             ) {
                 if (message.isEdited && !message.isDeleted) {
@@ -1399,57 +1779,146 @@ private fun MessageBubble(
 
 @Composable
 private fun ContactsScreen(
-    onNewChat: () -> Unit
+    token: String,
+    onNewChat: () -> Unit,
+    onOpenProfile: (String) -> Unit
 ) {
+    var query by remember { mutableStateOf("") }
+    val users = remember { mutableStateListOf<ApiClient.SearchUser>() }
+    var loading by remember { mutableStateOf(false) }
+    var searched by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+
+    LaunchedEffect(query, token) {
+        val clean = query.trim().removePrefix("@")
+        if (clean.length < 2) {
+            users.clear()
+            loading = false
+            searched = false
+            error = ""
+        } else {
+            delay(350)
+            loading = true
+            error = ""
+            ApiClient.searchUsers(token, clean) { result ->
+                loading = false
+                searched = true
+                result.onSuccess {
+                    users.clear()
+                    users.addAll(it)
+                }
+                result.onFailure {
+                    error = it.message ?: "جست‌وجوی مخاطبین ناموفق بود"
+                }
+            }
+        }
+    }
+
     Column(
         Modifier
             .fillMaxSize()
-            .padding(18.dp)
+            .padding(horizontal = 18.dp)
+            .padding(top = 18.dp)
     ) {
-        VText(
-            "مخاطبین",
-            25,
-            bold = true
-        )
-
+        VText("مخاطبین", 25, bold = true)
         Spacer(Modifier.height(5.dp))
+        VText("افرادی که می‌توانی با آن‌ها گفتگو کنی", 12, color = Muted)
+        Spacer(Modifier.height(18.dp))
+        VInput(query, { query = it }, "جست‌وجوی نام یا نام کاربری...")
+        Spacer(Modifier.height(14.dp))
 
-        VText(
-            "افرادی که می‌توانی با آن‌ها گفتگو کنی",
-            12,
-            color = Muted
-        )
-
-        Box(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally
+        when {
+            loading -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Accent)
+            }
+            error.isNotBlank() -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                VText(error, 12, color = ErrorColor)
+            }
+            users.isNotEmpty() -> LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+                contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                VText(
-                    "مخاطبی نمایش داده نمی‌شود",
-                    16,
-                    bold = true
-                )
+                items(users, key = { it.id }) { user ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(SurfaceDark, RoundedCornerShape(17.dp))
+                            .clickable { onOpenProfile(user.username) }
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ProfileAvatar(user.avatarUrl, user.displayName.take(1), 48)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            VText(user.displayName, 14, bold = true, maxLines = 1)
+                            Spacer(Modifier.height(4.dp))
+                            VText("@${user.username}", 11, color = Muted, maxLines = 1)
+                        }
+                        VText("›", 23, color = Muted)
+                    }
+                }
+            }
+            searched -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                VText("نتیجه‌ای پیدا نشد", 14, color = Muted)
+            }
+            else -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    VText("برای پیدا کردن افراد، نام یا نام کاربری را جست‌وجو کن.", 12, color = Muted)
+                    Spacer(Modifier.height(18.dp))
+                    VButton("گفتگوی جدید", Modifier.fillMaxWidth()) { onNewChat() }
+                }
+            }
+        }
+    }
+}
 
-                Spacer(Modifier.height(8.dp))
+@Composable
+private fun PublicUserProfileScreen(
+    token: String,
+    username: String,
+    onBack: () -> Unit,
+    onStartChat: (String) -> Unit
+) {
+    var profile by remember(username) { mutableStateOf<ApiClient.PublicUserProfile?>(null) }
+    var loading by remember(username) { mutableStateOf(true) }
+    var error by remember(username) { mutableStateOf("") }
 
-                VText(
-                    "برای شروع گفتگو، نام کاربری فرد را وارد کن.",
-                    12,
-                    color = Muted
-                )
+    LaunchedEffect(username, token) {
+        loading = true
+        error = ""
+        ApiClient.getPublicProfile(token, username) { result ->
+            loading = false
+            result.onSuccess { profile = it }
+            result.onFailure { error = it.message ?: "دریافت پروفایل ناموفق بود" }
+        }
+    }
 
-                Spacer(Modifier.height(18.dp))
-
-                VButton(
-                    "گفتگوی جدید",
-                    Modifier.fillMaxWidth()
-                ) {
-                    onNewChat()
+    Column(
+        Modifier.fillMaxSize().padding(18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Header("پروفایل عمومی", onBack)
+        Spacer(Modifier.height(28.dp))
+        when {
+            loading -> CircularProgressIndicator(color = Accent)
+            error.isNotBlank() -> VText(error, 12, color = ErrorColor)
+            profile != null -> {
+                val item = profile!!
+                ProfileAvatar(item.avatarUrl, item.displayName.take(1), 112)
+                Spacer(Modifier.height(15.dp))
+                VText(item.displayName, 21, bold = true)
+                Spacer(Modifier.height(5.dp))
+                VText("@${item.username}", 12, color = Muted)
+                Spacer(Modifier.height(24.dp))
+                if (!item.bio.isNullOrBlank()) {
+                    ProfileInfoRow("درباره من", item.bio!!)
+                }
+                if (!item.phone.isNullOrBlank()) {
+                    ProfileInfoRow("شماره تلفن", item.phone!!)
+                }
+                Spacer(Modifier.weight(1f))
+                VButton("شروع گفتگو با این کاربر", Modifier.fillMaxWidth()) {
+                    onStartChat(item.username)
                 }
             }
         }
@@ -1464,6 +1933,10 @@ private fun SettingsNavigation(
     displayName: String,
     username: String,
     userId: Int,
+    token: String,
+    language: String,
+    onLanguageChange: (String) -> Unit,
+    onProfileUpdated: (ApiClient.UserProfile) -> Unit,
     onLogout: () -> Unit
 ) {
     when (settingsPage) {
@@ -1482,9 +1955,10 @@ private fun SettingsNavigation(
         )
 
         "پروفایل" -> ProfileScreen(
+            token = token,
             displayName = displayName,
             username = username,
-            userId = userId,
+            onProfileUpdated = onProfileUpdated,
             onBack = {
                 onOpen("حساب کاربری")
             }
@@ -1522,13 +1996,9 @@ private fun SettingsNavigation(
             onBack = onBack
         )
 
-        "زبان" -> InformationSettingsScreen(
-            title = "زبان برنامه",
-            description = "زبان پیش‌فرض VYRO Chat فارسی است.",
-            details = listOf(
-                "فارسی — زبان فعلی",
-                "پشتیبانی از زبان‌های دیگر در نسخه‌های آینده"
-            ),
+        "زبان" -> LanguageSettingsScreen(
+            language = language,
+            onLanguageChange = onLanguageChange,
             onBack = onBack
         )
 
@@ -1545,6 +2015,33 @@ private fun SettingsNavigation(
         else -> SettingsScreen(
             onOpen = onOpen
         )
+    }
+}
+
+@Composable
+private fun LanguageSettingsScreen(
+    language: String,
+    onLanguageChange: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(18.dp)) {
+        Header("زبان برنامه", onBack)
+        Spacer(Modifier.height(22.dp))
+        VText("زبان موردنظر را انتخاب کن", 14, color = Muted)
+        Spacer(Modifier.height(15.dp))
+        listOf("fa" to "فارسی", "en" to "English").forEach { (code, title) ->
+            Row(
+                Modifier.fillMaxWidth()
+                    .padding(bottom = 10.dp)
+                    .background(SurfaceDark, RoundedCornerShape(16.dp))
+                    .clickable { onLanguageChange(code) }
+                    .padding(17.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                VText(title, 14, Modifier.weight(1f), bold = language == code)
+                if (language == code) VText("✓", 18, color = Accent, bold = true)
+            }
+        }
     }
 }
 
@@ -1655,11 +2152,120 @@ private fun AccountScreen(
 
 @Composable
 private fun ProfileScreen(
+    token: String,
     displayName: String,
     username: String,
-    userId: Int,
+    onProfileUpdated: (ApiClient.UserProfile) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var nameInput by remember { mutableStateOf(displayName) }
+    var usernameInput by remember { mutableStateOf(username) }
+    var phoneInput by remember { mutableStateOf("") }
+    var bioInput by remember { mutableStateOf("") }
+    var avatarUrl by remember { mutableStateOf<String?>(null) }
+
+    var loading by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
+    var uploading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var successMessage by remember { mutableStateOf("") }
+
+    fun applyProfile(profile: ApiClient.UserProfile) {
+        nameInput = profile.displayName
+        usernameInput = profile.username
+        phoneInput = profile.phone ?: ""
+        bioInput = profile.bio ?: ""
+        avatarUrl = profile.avatarUrl
+    }
+
+    LaunchedEffect(token) {
+        loading = true
+        error = ""
+
+        ApiClient.getProfile(token) { result ->
+            loading = false
+
+            result.onSuccess { profile ->
+                applyProfile(profile)
+            }
+
+            result.onFailure {
+                error = it.message ?: "دریافت پروفایل ناموفق بود"
+            }
+        }
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+
+        if (uri != null && !uploading) {
+            scope.launch {
+                error = ""
+                successMessage = ""
+
+                val imageData = withContext(Dispatchers.IO) {
+                    try {
+                        val mime = context.contentResolver
+                            .getType(uri)
+                            ?: "image/jpeg"
+
+                        val bytes = context.contentResolver
+                            .openInputStream(uri)
+                            ?.use { it.readBytes() }
+                            ?: throw Exception("خواندن تصویر ناموفق بود")
+
+                        Pair(mime, bytes)
+                    } catch (e: Exception) {
+                        throw e
+                    }
+                }
+
+                if (imageData.second.size > 5 * 1024 * 1024) {
+                    error = "حجم تصویر نباید بیشتر از ۵ مگابایت باشد."
+                    return@launch
+                }
+
+                val mimeType = imageData.first.lowercase()
+
+                val extension = when (mimeType) {
+                    "image/png" -> "png"
+                    "image/webp" -> "webp"
+                    "image/jpeg", "image/jpg" -> "jpg"
+                    else -> {
+                        error = "فرمت تصویر باید JPG، PNG یا WebP باشد."
+                        return@launch
+                    }
+                }
+
+                uploading = true
+
+                ApiClient.uploadAvatar(
+                    token,
+                    "avatar.$extension",
+                    mimeType,
+                    imageData.second
+                ) { result ->
+                    uploading = false
+
+                    result.onSuccess { uploadedUrl ->
+                        avatarUrl = uploadedUrl
+                        successMessage = "عکس پروفایل با موفقیت تغییر کرد."
+                    }
+
+                    result.onFailure {
+                        error = it.message ?: "آپلود عکس ناموفق بود"
+                    }
+                }
+            }
+        }
+    }
+
+    val scrollState = rememberScrollState()
+
     Column(
         Modifier
             .fillMaxSize()
@@ -1667,42 +2273,293 @@ private fun ProfileScreen(
     ) {
         Header("پروفایل من", onBack)
 
-        Spacer(Modifier.height(30.dp))
+        Spacer(Modifier.height(18.dp))
 
-        Box(
-            Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center
-        ) {
-            Avatar(
-                displayName.take(1).ifBlank { "V" },
-                100
+        if (loading) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = Accent)
+            }
+        } else {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Spacer(Modifier.height(8.dp))
+
+                Box(
+                    contentAlignment = Alignment.BottomEnd
+                ) {
+                    ProfileAvatar(
+                        avatarUrl = avatarUrl,
+                        fallback = nameInput.take(1).ifBlank { "V" },
+                        size = 104
+                    )
+
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .background(Accent, CircleShape)
+                            .clickable {
+                                if (!uploading) {
+                                    imagePicker.launch("image/*")
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        VText(
+                            if (uploading) "..." else "＋",
+                            21,
+                            bold = true
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(9.dp))
+
+                VText(
+                    if (uploading) {
+                        "در حال آپلود تصویر..."
+                    } else {
+                        "برای تغییر عکس پروفایل لمس کن"
+                    },
+                    11,
+                    color = Muted
+                )
+
+                Spacer(Modifier.height(25.dp))
+
+                Column(
+                    Modifier.fillMaxWidth()
+                ) {
+                    VText("نام نمایشی", 12, color = Muted)
+
+                    Spacer(Modifier.height(7.dp))
+
+                    VInput(
+                        nameInput,
+                        { nameInput = it },
+                        "نام نمایشی"
+                    )
+
+                    Spacer(Modifier.height(16.dp))
+
+                    VText("نام کاربری", 12, color = Muted)
+
+                    Spacer(Modifier.height(7.dp))
+
+                    VInput(
+                        usernameInput,
+                        { usernameInput = it },
+                        "نام کاربری"
+                    )
+
+                    Spacer(Modifier.height(16.dp))
+
+                    VText("شماره تلفن (اختیاری)", 12, color = Muted)
+
+                    Spacer(Modifier.height(7.dp))
+
+                    VInput(
+                        phoneInput,
+                        { phoneInput = it },
+                        "شماره تلفن"
+                    )
+
+                    Spacer(Modifier.height(16.dp))
+
+                    VText("درباره من", 12, color = Muted)
+
+                    Spacer(Modifier.height(7.dp))
+
+                    VInput(
+                        bioInput,
+                        { bioInput = it },
+                        "چند کلمه درباره خودت..."
+                    )
+                }
+
+                if (error.isNotBlank()) {
+                    Spacer(Modifier.height(14.dp))
+
+                    VText(
+                        error,
+                        11,
+                        color = ErrorColor
+                    )
+                }
+
+                if (successMessage.isNotBlank()) {
+                    Spacer(Modifier.height(12.dp))
+
+                    VText(
+                        successMessage,
+                        11,
+                        color = Color(0xFF8BC7A8)
+                    )
+                }
+
+                Spacer(Modifier.height(20.dp))
+
+                VButton(
+                    if (saving) {
+                        "در حال ذخیره..."
+                    } else {
+                        "ذخیره تغییرات"
+                    },
+                    Modifier.fillMaxWidth()
+                ) {
+                    if (saving) return@VButton
+
+                    error = ""
+                    successMessage = ""
+
+                    val cleanName = nameInput.trim()
+                    val cleanUsername = usernameInput.trim()
+                        .removePrefix("@")
+                    val cleanPhone = phoneInput.trim()
+                    val cleanBio = bioInput.trim()
+
+                    when {
+                        cleanName.isBlank() -> {
+                            error = "نام نمایشی نمی‌تواند خالی باشد."
+                        }
+
+                        cleanName.length > 100 -> {
+                            error = "نام نمایشی نباید بیشتر از ۱۰۰ کاراکتر باشد."
+                        }
+
+                        !Regex("^[A-Za-z0-9_]{3,50}$")
+                            .matches(cleanUsername) -> {
+                            error = "نام کاربری باید ۳ تا ۵۰ کاراکتر و فقط شامل حروف انگلیسی، عدد یا _ باشد."
+                        }
+
+                        cleanPhone.length > 20 -> {
+                            error = "شماره تلفن نباید بیشتر از ۲۰ کاراکتر باشد."
+                        }
+
+                        cleanBio.length > 500 -> {
+                            error = "بیو نباید بیشتر از ۵۰۰ کاراکتر باشد."
+                        }
+
+                        else -> {
+                            saving = true
+
+                            ApiClient.updateProfile(
+                                token,
+                                cleanUsername,
+                                cleanName,
+                                cleanPhone,
+                                cleanBio
+                            ) { result ->
+                                saving = false
+
+                                result.onSuccess {
+                                    val updatedProfile =
+                                        ApiClient.UserProfile(
+                                            username = cleanUsername,
+                                            displayName = cleanName,
+                                            phone = cleanPhone
+                                                .takeIf { it.isNotBlank() },
+                                            avatarUrl = avatarUrl,
+                                            bio = cleanBio
+                                                .takeIf { it.isNotBlank() }
+                                        )
+
+                                    applyProfile(updatedProfile)
+                                    onProfileUpdated(updatedProfile)
+
+                                    successMessage =
+                                        "اطلاعات پروفایل با موفقیت ذخیره شد."
+                                }
+
+                                result.onFailure {
+                                    error = it.message
+                                        ?: "ذخیره اطلاعات ناموفق بود"
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileAvatar(
+    avatarUrl: String?,
+    fallback: String,
+    size: Int = 100
+) {
+    val imageAddress = remember(avatarUrl) {
+        when {
+            avatarUrl.isNullOrBlank() -> null
+
+            avatarUrl.startsWith("http://") ||
+                avatarUrl.startsWith("https://") -> avatarUrl
+
+            else -> API_BASE_URL + avatarUrl.trimStart('/')
+        }
+    }
+
+    var bitmap by remember(imageAddress) {
+        mutableStateOf<Bitmap?>(null)
+    }
+
+    LaunchedEffect(imageAddress) {
+        bitmap = null
+
+        if (imageAddress != null) {
+            bitmap = withContext(Dispatchers.IO) {
+                try {
+                    val connection = URL(imageAddress).openConnection()
+                    connection.connectTimeout = 15000
+                    connection.readTimeout = 15000
+
+                    connection.getInputStream().use { stream ->
+                        BitmapFactory.decodeStream(stream)
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+    }
+
+    Box(
+        Modifier
+            .size(size.dp)
+            .background(OtherMessageColor, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap!!.asImageBitmap(),
+                contentDescription = "عکس پروفایل",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(OtherMessageColor, CircleShape),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            VText(
+                fallback.ifBlank { "V" }.take(1),
+                (size / 2.4f).toInt(),
+                bold = true,
+                color = Color.White
             )
         }
-
-        Spacer(Modifier.height(25.dp))
-
-        ProfileInfoRow(
-            "نام نمایشی",
-            displayName.ifBlank { "ثبت نشده" }
-        )
-
-        ProfileInfoRow(
-            "نام کاربری",
-            "@$username"
-        )
-
-        ProfileInfoRow(
-            "شناسه کاربر",
-            if (userId > 0) userId.toString() else "نامشخص"
-        )
-
-        Spacer(Modifier.height(15.dp))
-
-        VText(
-            "ویرایش نام و تصویر پروفایل پس از آماده شدن API مربوطه فعال می‌شود.",
-            11,
-            color = Muted
-        )
     }
 }
 
@@ -1858,7 +2715,7 @@ private fun SettingsRow(
             modifier = Modifier.weight(1f)
         )
 
-        VText("‹", 21, color = Muted)
+        VText(if (activeLanguage == "fa") "›" else "‹", 21, color = Muted)
     }
 }
 
@@ -1871,7 +2728,7 @@ private fun Header(
         verticalAlignment = Alignment.CenterVertically
     ) {
         VText(
-            "‹",
+            if (activeLanguage == "fa") "›" else "‹",
             31,
             Modifier.clickable {
                 onBack()
@@ -1919,7 +2776,7 @@ private fun VText(
     maxLines: Int = Int.MAX_VALUE
 ) {
     Text(
-        text = text,
+        text = localizedText(text),
         modifier = modifier,
         color = color,
         fontSize = size.sp,
@@ -1953,7 +2810,7 @@ private fun VInput(
         decorationBox = { inner ->
             Box {
                 if (value.isEmpty()) {
-                    VText(hint, 13, color = Muted)
+                    VText(localizedText(hint), 13, color = Muted)
                 }
 
                 inner()
@@ -1977,7 +2834,7 @@ private fun VButton(
             .padding(15.dp),
         contentAlignment = Alignment.Center
     ) {
-        VText(title, 14, bold = true)
+        VText(localizedText(title), 14, bold = true)
     }
 }
 
