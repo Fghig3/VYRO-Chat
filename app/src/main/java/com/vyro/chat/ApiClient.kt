@@ -76,7 +76,8 @@ object ApiClient {
         val username: String,
         val displayName: String,
         val avatarUrl: String?,
-        val bio: String?
+        val bio: String?,
+        val matchedPhone: String? = null
     )
 
     private fun nullableInt(
@@ -197,7 +198,7 @@ object ApiClient {
 
     // ثبت نام کاربر جدید
     fun register(
-        username: String,
+        phone: String,
         displayName: String,
         password: String,
         callback: (Result<Boolean>) -> Unit
@@ -205,7 +206,7 @@ object ApiClient {
         Thread {
             try {
                 val body = JSONObject().apply {
-                    put("username", username.trim())
+                    put("phone", phone.trim())
                     put("display_name", displayName.trim())
                     put("password", password)
                 }
@@ -230,14 +231,14 @@ object ApiClient {
 
     // ورود به حساب کاربری
     fun login(
-        username: String,
+        phone: String,
         password: String,
         callback: (Result<LoginResult>) -> Unit
     ) {
         Thread {
             try {
                 val body = JSONObject().apply {
-                    put("username", username)
+                    put("phone", phone.trim())
                     put("password", password)
                 }
 
@@ -260,7 +261,7 @@ object ApiClient {
                 val result = LoginResult(
                     token = data.getString("token"),
                     userId = user.getInt("id"),
-                    username = user.getString("username"),
+                    username = "",
                     displayName = user.getString("display_name")
                 )
 
@@ -307,10 +308,7 @@ object ApiClient {
                             "other_user_id"
                         ),
 
-                        otherUsername = nullableString(
-                            item,
-                            "other_username"
-                        ),
+                        otherUsername = null,
 
                         lastMessage = nullableString(
                             item,
@@ -548,20 +546,21 @@ object ApiClient {
         }.start()
     }
 
-    // ساخت گفتگوی خصوصی
-    fun createPrivateChat(
+    // ساخت گفتگوی خصوصی با شناسه کاربر
+    fun createPrivateChatById(
         token: String,
-        targetUsername: String,
+        targetUserId: Int,
         callback: (Result<Int>) -> Unit
     ) {
         Thread {
             try {
+                if (targetUserId <= 0) {
+                    throw Exception("شناسه مخاطب معتبر نیست")
+                }
+
                 val body = JSONObject().apply {
                     put("type", "private")
-                    put(
-                        "target_username",
-                        targetUsername.trim()
-                    )
+                    put("target_user_id", targetUserId)
                 }
 
                 val json = request(
@@ -572,17 +571,13 @@ object ApiClient {
                 )
 
                 val chatId = json.optInt("chat_id")
-
                 if (chatId <= 0) {
-                    throw Exception(
-                        "شناسه گفتگو از سرور دریافت نشد"
-                    )
+                    throw Exception("شناسه گفتگو از سرور دریافت نشد")
                 }
 
                 mainHandler.post {
                     callback(Result.success(chatId))
                 }
-
             } catch (e: Exception) {
                 mainHandler.post {
                     callback(Result.failure(e))
@@ -591,25 +586,46 @@ object ApiClient {
         }.start()
     }
 
-    // ساخت گروه
-    fun createGroup(
+    // سازگاری موقت با صفحه‌های قدیمی؛ مقدار ورودی باید شناسه عددی باشد.
+    fun createPrivateChat(
+        token: String,
+        targetUsername: String,
+        callback: (Result<Int>) -> Unit
+    ) {
+        val targetUserId = targetUsername.trim().toIntOrNull()
+        if (targetUserId == null) {
+            mainHandler.post {
+                callback(Result.failure(Exception("برای ساخت گفتگو باید شناسه عددی مخاطب ارسال شود")))
+            }
+            return
+        }
+        createPrivateChatById(token, targetUserId, callback)
+    }
+
+    // ساخت گروه با شناسه عددی اعضا
+    fun createGroupByIds(
         token: String,
         title: String,
-        members: List<String>,
+        memberIds: List<Int>,
         callback: (Result<Int>) -> Unit
     ) {
         Thread {
             try {
-                val memberArray = JSONArray()
+                val cleanMemberIds = memberIds
+                    .filter { it > 0 }
+                    .distinct()
 
-                members.forEach { username ->
-                    memberArray.put(username.trim())
+                if (title.isBlank() || cleanMemberIds.isEmpty()) {
+                    throw Exception("نام گروه و حداقل یک عضو معتبر لازم است")
                 }
+
+                val memberArray = JSONArray()
+                cleanMemberIds.forEach { memberArray.put(it) }
 
                 val body = JSONObject().apply {
                     put("type", "group")
                     put("title", title.trim())
-                    put("members", memberArray)
+                    put("member_ids", memberArray)
                 }
 
                 val json = request(
@@ -620,23 +636,36 @@ object ApiClient {
                 )
 
                 val chatId = json.optInt("chat_id")
-
                 if (chatId <= 0) {
-                    throw Exception(
-                        "شناسه گروه از سرور دریافت نشد"
-                    )
+                    throw Exception("شناسه گروه از سرور دریافت نشد")
                 }
 
                 mainHandler.post {
                     callback(Result.success(chatId))
                 }
-
             } catch (e: Exception) {
                 mainHandler.post {
                     callback(Result.failure(e))
                 }
             }
         }.start()
+    }
+
+    // سازگاری موقت با صفحه‌های قدیمی؛ اعضا باید به‌صورت شناسه عددی باشند.
+    fun createGroup(
+        token: String,
+        title: String,
+        members: List<String>,
+        callback: (Result<Int>) -> Unit
+    ) {
+        val memberIds = members.mapNotNull { it.trim().toIntOrNull() }
+        if (memberIds.size != members.size) {
+            mainHandler.post {
+                callback(Result.failure(Exception("اعضای گروه باید با شناسه عددی ارسال شوند")))
+            }
+            return
+        }
+        createGroupByIds(token, title, memberIds, callback)
     }
 
     // دریافت پروفایل کاربر خودمان
@@ -657,7 +686,7 @@ object ApiClient {
                     .getJSONObject("profile")
 
                 val result = UserProfile(
-                    username = profile.optString("username"),
+                    username = "",
                     displayName = profile.optString("display_name"),
                     phone = nullableString(profile, "phone"),
                     avatarUrl = nullableString(profile, "avatar_url"),
@@ -676,20 +705,20 @@ object ApiClient {
         }.start()
     }
 
-    // دریافت پروفایل عمومی یک کاربر دیگر
+    // دریافت پروفایل عمومی با شناسه کاربر
     fun getPublicProfile(
         token: String,
-        username: String,
+        userId: Int,
         callback: (Result<PublicUserProfile>) -> Unit
     ) {
         Thread {
             try {
-                val encodedUsername =
-                    URLEncoder.encode(username.trim(), "UTF-8")
+                if (userId <= 0) {
+                    throw Exception("شناسه کاربر معتبر نیست")
+                }
 
                 val json = request(
-                    BASE_URL +
-                        "get_public_profile.php?username=$encodedUsername",
+                    BASE_URL + "get_public_profile.php?user_id=$userId",
                     "GET",
                     token
                 )
@@ -700,9 +729,9 @@ object ApiClient {
 
                 val result = PublicUserProfile(
                     id = profile.optInt("id"),
-                    username = profile.optString("username"),
+                    username = "",
                     displayName = profile.optString("display_name"),
-                    phone = nullableString(profile, "phone"),
+                    phone = null,
                     avatarUrl = nullableString(profile, "avatar_url"),
                     bio = nullableString(profile, "bio")
                 )
@@ -710,7 +739,6 @@ object ApiClient {
                 mainHandler.post {
                     callback(Result.success(result))
                 }
-
             } catch (e: Exception) {
                 mainHandler.post {
                     callback(Result.failure(e))
@@ -719,49 +747,64 @@ object ApiClient {
         }.start()
     }
 
-    // جست‌وجوی کاربران
-    fun searchUsers(
+    // سازگاری موقت با فراخوانی‌های قدیمی؛ رشته ورودی باید شناسه عددی باشد.
+    fun getPublicProfile(
         token: String,
-        query: String,
+        username: String,
+        callback: (Result<PublicUserProfile>) -> Unit
+    ) {
+        val userId = username.trim().toIntOrNull()
+        if (userId == null) {
+            mainHandler.post {
+                callback(Result.failure(Exception("پروفایل باید با شناسه عددی کاربر دریافت شود")))
+            }
+            return
+        }
+        getPublicProfile(token, userId, callback)
+    }
+
+    // تطبیق شماره‌های دفترچه تلفن با کاربران VYRO
+    fun matchContacts(
+        token: String,
+        phones: List<String>,
         callback: (Result<List<SearchUser>>) -> Unit
     ) {
         Thread {
             try {
-                val cleanQuery = query.trim()
+                val phoneArray = JSONArray()
+                phones.map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .take(500)
+                    .forEach { phoneArray.put(it) }
 
-                if (cleanQuery.length < 2) {
-                    mainHandler.post {
-                        callback(Result.success(emptyList()))
-                    }
-                    return@Thread
+                val body = JSONObject().apply {
+                    put("phones", phoneArray)
                 }
 
-                val encodedQuery =
-                    URLEncoder.encode(cleanQuery, "UTF-8")
-
                 val json = request(
-                    BASE_URL +
-                        "search_users.php?q=$encodedQuery",
-                    "GET",
-                    token
+                    BASE_URL + "search_users.php",
+                    "POST",
+                    token,
+                    body
                 )
 
                 val data = json
-                    .getJSONObject("data")
-                    .optJSONArray("users") ?: JSONArray()
+                    .optJSONObject("data")
+                    ?.optJSONArray("users") ?: JSONArray()
 
                 val users = mutableListOf<SearchUser>()
 
                 for (i in 0 until data.length()) {
                     val item = data.getJSONObject(i)
-
                     users.add(
                         SearchUser(
                             id = item.optInt("id"),
-                            username = item.optString("username"),
+                            username = "",
                             displayName = item.optString("display_name"),
                             avatarUrl = nullableString(item, "avatar_url"),
-                            bio = nullableString(item, "bio")
+                            bio = nullableString(item, "bio"),
+                            matchedPhone = nullableString(item, "matched_phone")
                         )
                     )
                 }
@@ -769,7 +812,6 @@ object ApiClient {
                 mainHandler.post {
                     callback(Result.success(users))
                 }
-
             } catch (e: Exception) {
                 mainHandler.post {
                     callback(Result.failure(e))
@@ -778,21 +820,32 @@ object ApiClient {
         }.start()
     }
 
-    // ویرایش اطلاعات پروفایل
+    // سازگاری موقت با صفحه جست‌وجوی قدیمی؛ ورودی باید یک شماره تلفن باشد.
+    fun searchUsers(
+        token: String,
+        query: String,
+        callback: (Result<List<SearchUser>>) -> Unit
+    ) {
+        if (query.isBlank()) {
+            mainHandler.post {
+                callback(Result.success(emptyList()))
+            }
+            return
+        }
+        matchContacts(token, listOf(query), callback)
+    }
+
+    // ویرایش نام نمایشی و بیو؛ شماره تلفن از این مسیر تغییر نمی‌کند.
     fun updateProfile(
         token: String,
-        username: String,
         displayName: String,
-        phone: String,
         bio: String,
         callback: (Result<Boolean>) -> Unit
     ) {
         Thread {
             try {
                 val body = JSONObject().apply {
-                    put("username", username.trim())
                     put("display_name", displayName.trim())
-                    put("phone", phone.trim())
                     put("bio", bio.trim())
                 }
 
@@ -806,13 +859,24 @@ object ApiClient {
                 mainHandler.post {
                     callback(Result.success(true))
                 }
-
             } catch (e: Exception) {
                 mainHandler.post {
                     callback(Result.failure(e))
                 }
             }
         }.start()
+    }
+
+    // سازگاری موقت با فرم قدیمی؛ username و phone دیگر به سرور ارسال نمی‌شوند.
+    fun updateProfile(
+        token: String,
+        username: String,
+        displayName: String,
+        phone: String,
+        bio: String,
+        callback: (Result<Boolean>) -> Unit
+    ) {
+        updateProfile(token, displayName, bio, callback)
     }
 
     // آپلود عکس پروفایل شخصی

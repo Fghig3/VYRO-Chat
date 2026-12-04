@@ -1,4 +1,3 @@
-
 package com.vyro.chat
 
 import androidx.compose.foundation.background
@@ -37,7 +36,7 @@ fun LoginScreen(
 ) {
     var isRegisterMode by remember { mutableStateOf(false) }
 
-    var username by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
 
@@ -45,10 +44,10 @@ fun LoginScreen(
     var loading by remember { mutableStateOf(false) }
 
     fun login() {
-        val cleanUsername = username.trim()
+        val cleanPhone = phone.trim()
 
-        if (cleanUsername.isBlank() || password.isBlank()) {
-            error = "نام کاربری و رمز عبور را وارد کن"
+        if (cleanPhone.isBlank() || password.isBlank()) {
+            error = "شماره تلفن و رمز عبور را وارد کن"
             return
         }
 
@@ -56,7 +55,7 @@ fun LoginScreen(
         error = ""
 
         ApiClient.login(
-            cleanUsername,
+            cleanPhone,
             password
         ) { result ->
             loading = false
@@ -72,20 +71,15 @@ fun LoginScreen(
     }
 
     fun register() {
-        val cleanUsername = username.trim()
+        val cleanPhone = phone.trim()
         val cleanDisplayName = displayName.trim()
 
         if (
             cleanDisplayName.isBlank() ||
-            cleanUsername.isBlank() ||
+            cleanPhone.isBlank() ||
             password.isBlank()
         ) {
             error = "تمام فیلدها را تکمیل کن"
-            return
-        }
-
-        if (!cleanUsername.matches(Regex("^[a-zA-Z0-9_]{3,50}$"))) {
-            error = "نام کاربری باید ۳ تا ۵۰ کاراکتر انگلیسی باشد"
             return
         }
 
@@ -98,7 +92,7 @@ fun LoginScreen(
         error = ""
 
         ApiClient.register(
-            cleanUsername,
+            cleanPhone,
             cleanDisplayName,
             password
         ) { result ->
@@ -106,7 +100,7 @@ fun LoginScreen(
             result.onSuccess {
                 // پس از ثبت‌نام، ورود خودکار انجام می‌شود
                 ApiClient.login(
-                    cleanUsername,
+                    cleanPhone,
                     password
                 ) { loginResult ->
 
@@ -202,13 +196,13 @@ fun LoginScreen(
         }
 
         LoginInput(
-            value = username,
+            value = phone,
             onValueChange = {
-                username = it
+                phone = it
                 error = ""
             },
-            placeholder = "نام کاربری",
-            keyboardType = KeyboardType.Ascii
+            placeholder = "شماره تلفن همراه",
+            keyboardType = KeyboardType.Phone
         )
 
         Spacer(modifier = Modifier.height(13.dp))

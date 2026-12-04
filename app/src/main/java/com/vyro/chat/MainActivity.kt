@@ -1,7 +1,11 @@
 
 package com.vyro.chat
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.ContactsContract
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -13,6 +17,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -63,6 +68,85 @@ private val ErrorColor = Color(0xFFFF7777)
 
 private const val SESSION_PREFS = "vyro_session"
 private const val API_BASE_URL = "http://192.168.43.249/vyro-api/"
+
+
+private data class DeviceContact(
+    val name: String,
+    val phone: String,
+    val normalizedPhone: String?
+)
+
+private fun normalizePhoneForMatching(raw: String): String? {
+    val converted = buildString {
+        raw.forEach { char ->
+            when (char) {
+                in '۰'..'۹' -> append(char.code - '۰'.code)
+                in '٠'..'٩' -> append(char.code - '٠'.code)
+                else -> if (char.isDigit()) append(char)
+            }
+        }
+    }
+
+    var digits = converted
+    if (digits.startsWith("0098")) digits = digits.removePrefix("0098")
+    else if (digits.startsWith("98")) digits = digits.removePrefix("98")
+    else if (digits.startsWith("0")) digits = digits.removePrefix("0")
+
+    if (digits.length == 10 && digits.startsWith("9")) {
+        return "+98$digits"
+    }
+
+    return null
+}
+
+private fun readDeviceContacts(context: Context): List<DeviceContact> {
+    val contactsByPhone = linkedMapOf<String, DeviceContact>()
+    val projection = arrayOf(
+        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+        ContactsContract.CommonDataKinds.Phone.NUMBER
+    )
+
+    try {
+        context.contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            projection,
+            null,
+            null,
+            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} COLLATE LOCALIZED ASC"
+        )?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
+            )
+            val phoneIndex = cursor.getColumnIndex(
+                ContactsContract.CommonDataKinds.Phone.NUMBER
+            )
+
+            if (nameIndex >= 0 && phoneIndex >= 0) {
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(nameIndex)?.trim().orEmpty()
+                    val phone = cursor.getString(phoneIndex)?.trim().orEmpty()
+                    if (phone.isBlank()) continue
+                    val normalized = normalizePhoneForMatching(phone)
+                    val key = normalized ?: phone.filter { it.isDigit() }
+
+                    if (key.isNotBlank() && !contactsByPhone.containsKey(key)) {
+                        contactsByPhone[key] = DeviceContact(
+                            name = name.ifBlank { phone },
+                            phone = phone,
+                            normalizedPhone = normalized
+                        )
+                    }
+                }
+            }
+        }
+    } catch (_: SecurityException) {
+        return emptyList()
+    } catch (_: Exception) {
+        return emptyList()
+    }
+
+    return contactsByPhone.values.toList()
+}
 
 
 private var activeLanguage by mutableStateOf("fa")
@@ -127,6 +211,20 @@ private fun localizedText(value: String): String {
         "آپلود عکس ناموفق بود" to "Could not upload photo",
         "عکس پروفایل" to "Profile photo",
         "جست‌وجوی نام یا نام کاربری..." to "Search name or username...",
+        "تمام مخاطبین گوشی و اعضای VYRO" to "All phone contacts and VYRO members",
+        "جست‌وجوی نام یا شماره..." to "Search name or phone...",
+        "همگام‌سازی" to "Sync",
+        "عضو VYRO" to "VYRO member",
+        "گفتگو" to "Chat",
+        "دعوت" to "Invite",
+        "ساخت گروه" to "Create group",
+        "ساخت گروه ناموفق بود" to "Could not create group",
+        "مخاطبی با شماره موبایل معتبر پیدا نشد." to "No contacts with valid mobile numbers were found.",
+        "برای نمایش دفترچه تلفن، دسترسی مخاطبین لازم است." to "Contacts permission is required to show your phonebook.",
+        "دادن دسترسی" to "Grant permission",
+        "مخاطبی در دفترچه تلفن پیدا نشد." to "No contacts found in your phonebook.",
+        "نتیجه‌ای پیدا نشد" to "No results found",
+        "لینک دانلود رسمی VYRO Chat: (به‌زودی)" to "Official VYRO Chat download link: (coming soon)",
         "نتیجه‌ای پیدا نشد" to "No results found",
         "در حال جست‌وجو..." to "Searching...",
         "هنوز پیامی ارسال نشده" to "No messages sent yet",
@@ -389,10 +487,10 @@ fun VYROApp() {
             publicProfileUsername != null -> {
                 PublicUserProfileScreen(
                     token = token,
-                    username = publicProfileUsername!!,
+                    userId = publicProfileUsername!!,
                     onBack = { publicProfileUsername = null },
-                    onStartChat = { targetUsername ->
-                        ApiClient.createPrivateChat(token, targetUsername) { result ->
+                    onStartChat = { targetUserId ->
+                        ApiClient.createPrivateChatById(token, targetUserId.toIntOrNull() ?: 0) { result ->
                             result.onSuccess { chatId ->
                                 publicProfileUsername = null
                                 ApiClient.getChats(token) { chatsResult ->
@@ -474,8 +572,39 @@ fun VYROApp() {
                             "مخاطبین" -> {
                                 ContactsScreen(
                                     token = token,
-                                    onNewChat = { showNewChat = true },
-                                    onOpenProfile = { publicProfileUsername = it }
+                                    onNewChat = { currentPage = "مخاطبین" },
+                                    onOpenProfile = { publicProfileUsername = it },
+                                    onStartChat = { targetUserId ->
+                                        ApiClient.createPrivateChatById(token, targetUserId) { result ->
+                                            result.onSuccess { chatId ->
+                                                ApiClient.getChats(token) { chatsResult ->
+                                                    chatsResult.onSuccess { serverChats ->
+                                                        chats.clear()
+                                                        chats.addAll(serverChats)
+                                                        selectedChat = serverChats.firstOrNull { it.id == chatId }
+                                                    }
+                                                    chatsResult.onFailure {
+                                                        chatError = it.message ?: "دریافت گفتگوها ناموفق بود"
+                                                    }
+                                                }
+                                            }
+                                            result.onFailure {
+                                                chatError = it.message ?: "شروع گفتگو ناموفق بود"
+                                            }
+                                        }
+                                    },
+                                    onGroupCreated = { chatId ->
+                                        ApiClient.getChats(token) { result ->
+                                            result.onSuccess { serverChats ->
+                                                chats.clear()
+                                                chats.addAll(serverChats)
+                                                selectedChat = serverChats.firstOrNull { it.id == chatId }
+                                            }
+                                            result.onFailure {
+                                                chatError = it.message ?: "دریافت گفتگوها ناموفق بود"
+                                            }
+                                        }
+                                    }
                                 )
                             }
 
@@ -527,7 +656,7 @@ fun VYROApp() {
                                         refreshChats()
                                     },
                                     onNew = {
-                                        showNewChat = true
+                                        currentPage = "مخاطبین"
                                     },
                                     onChat = {
                                         selectedChat = it
@@ -1487,7 +1616,7 @@ private fun ChatScreen(
                     if (chat.type == "group") {
                         if (!uploadingGroupAvatar) groupAvatarPicker.launch("image/*")
                     } else {
-                        onOpenProfile(chat.otherUsername)
+                        onOpenProfile(chat.otherUserId?.toString())
                     }
                 }
             ) {
@@ -1504,7 +1633,7 @@ private fun ChatScreen(
                 Modifier
                     .weight(1f)
                     .clickable {
-                        if (chat.type == "private") onOpenProfile(chat.otherUsername)
+                        if (chat.type == "private") onOpenProfile(chat.otherUserId?.toString())
                         else if (!uploadingGroupAvatar) groupAvatarPicker.launch("image/*")
                     }
             ) {
@@ -1785,34 +1914,157 @@ private fun MessageBubble(
 private fun ContactsScreen(
     token: String,
     onNewChat: () -> Unit,
-    onOpenProfile: (String) -> Unit
+    onOpenProfile: (String) -> Unit,
+    onStartChat: (Int) -> Unit,
+    onGroupCreated: (Int) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val contacts = remember { mutableStateListOf<DeviceContact>() }
+    var matchedUsers by remember { mutableStateOf<Map<String, ApiClient.SearchUser>>(emptyMap()) }
     var query by remember { mutableStateOf("") }
-    val users = remember { mutableStateListOf<ApiClient.SearchUser>() }
     var loading by remember { mutableStateOf(false) }
-    var searched by remember { mutableStateOf(false) }
+    var syncing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var permissionDenied by remember { mutableStateOf(false) }
+    val selectedUserIds = remember { mutableStateListOf<Int>() }
+    var showGroupDialog by remember { mutableStateOf(false) }
+    var groupTitle by remember { mutableStateOf("") }
+    var creatingGroup by remember { mutableStateOf(false) }
 
-    LaunchedEffect(query, token) {
-        val clean = query.trim().removePrefix("@")
-        if (clean.length < 2) {
-            users.clear()
-            loading = false
-            searched = false
-            error = ""
-        } else {
-            delay(350)
-            loading = true
-            error = ""
-            ApiClient.searchUsers(token, clean) { result ->
+    fun syncContacts() {
+        if (syncing || token.isBlank()) return
+        syncing = true
+        loading = true
+        error = ""
+
+        scope.launch {
+            val localContacts = withContext(Dispatchers.IO) {
+                readDeviceContacts(context)
+            }
+
+            contacts.clear()
+            contacts.addAll(localContacts)
+
+            val matchablePhones = localContacts.mapNotNull { it.normalizedPhone }.distinct()
+
+            if (matchablePhones.isEmpty()) {
+                matchedUsers = emptyMap()
+                syncing = false
                 loading = false
-                searched = true
-                result.onSuccess {
-                    users.clear()
-                    users.addAll(it)
+                error = ""
+                return@launch
+            }
+
+            ApiClient.matchContacts(
+                token,
+                matchablePhones
+            ) { result ->
+                syncing = false
+                loading = false
+
+                result.onSuccess { users ->
+                    matchedUsers = users.mapNotNull { user ->
+                        user.matchedPhone
+                            ?.let { normalizePhoneForMatching(it) }
+                            ?.let { normalized -> normalized to user }
+                    }.toMap()
                 }
+
                 result.onFailure {
-                    error = it.message ?: "جست‌وجوی مخاطبین ناموفق بود"
+                    error = it.message ?: "همگام‌سازی مخاطبین ناموفق بود"
+                }
+            }
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        permissionDenied = !granted
+        if (granted) syncContacts()
+    }
+
+    LaunchedEffect(token) {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (granted) {
+            syncContacts()
+        } else {
+            permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
+
+    val filteredContacts = contacts.filter { contact ->
+        query.isBlank() ||
+            contact.name.contains(query, ignoreCase = true) ||
+            contact.phone.contains(query, ignoreCase = true) ||
+            (contact.normalizedPhone?.contains(query, ignoreCase = true) == true)
+    }
+
+    if (showGroupDialog) {
+        Dialog(
+            onDismissRequest = {
+                if (!creatingGroup) showGroupDialog = false
+            }
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = SurfaceDark
+            ) {
+                Column(Modifier.padding(18.dp)) {
+                    VText("نام گروه", 17, bold = true)
+                    Spacer(Modifier.height(13.dp))
+                    VInput(
+                        groupTitle,
+                        { groupTitle = it },
+                        "نام گروه را وارد کن"
+                    )
+                    Spacer(Modifier.height(15.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(
+                            enabled = !creatingGroup,
+                            onClick = { showGroupDialog = false }
+                        ) {
+                            Text("انصراف", color = Muted)
+                        }
+                        TextButton(
+                            enabled = !creatingGroup && groupTitle.isNotBlank(),
+                            onClick = {
+                                if (creatingGroup || groupTitle.isBlank()) return@TextButton
+                                creatingGroup = true
+                                error = ""
+                                ApiClient.createGroupByIds(
+                                    token,
+                                    groupTitle.trim(),
+                                    selectedUserIds.distinct()
+                                ) { result ->
+                                    creatingGroup = false
+                                    result.onSuccess { chatId ->
+                                        showGroupDialog = false
+                                        groupTitle = ""
+                                        selectedUserIds.clear()
+                                        onGroupCreated(chatId)
+                                    }
+                                    result.onFailure {
+                                        error = it.message ?: "ساخت گروه ناموفق بود"
+                                    }
+                                }
+                            }
+                        ) {
+                            Text(
+                                if (creatingGroup) "در حال ساخت..." else "ساخت گروه",
+                                color = Accent
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1824,54 +2076,187 @@ private fun ContactsScreen(
             .padding(horizontal = 18.dp)
             .padding(top = 18.dp)
     ) {
-        VText("مخاطبین", 25, bold = true)
-        Spacer(Modifier.height(5.dp))
-        VText("افرادی که می‌توانی با آن‌ها گفتگو کنی", 12, color = Muted)
-        Spacer(Modifier.height(18.dp))
-        VInput(query, { query = it }, "جست‌وجوی نام یا نام کاربری...")
-        Spacer(Modifier.height(14.dp))
-
-        when {
-            loading -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Accent)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                VText("مخاطبین", 25, bold = true)
+                Spacer(Modifier.height(5.dp))
+                VText("تمام مخاطبین گوشی و اعضای VYRO", 12, color = Muted)
             }
-            error.isNotBlank() -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                VText(error, 12, color = ErrorColor)
-            }
-            users.isNotEmpty() -> LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(9.dp),
-                contentPadding = PaddingValues(bottom = 16.dp)
+            TextButton(
+                enabled = !syncing,
+                onClick = {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.READ_CONTACTS
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) syncContacts()
+                    else permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                }
             ) {
-                items(users, key = { it.id }) { user ->
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .background(SurfaceDark, RoundedCornerShape(17.dp))
-                            .clickable { onOpenProfile(user.username) }
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ProfileAvatar(user.avatarUrl, user.displayName.take(1), 48)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            VText(user.displayName, 14, bold = true, maxLines = 1)
-                            Spacer(Modifier.height(4.dp))
-                            VText("@${user.username}", 11, color = Muted, maxLines = 1)
-                        }
-                        VText("›", 23, color = Muted)
+                Text("همگام‌سازی", color = Accent)
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        VInput(query, { query = it }, "جست‌وجوی نام یا شماره...")
+        Spacer(Modifier.height(10.dp))
+
+        if (selectedUserIds.isNotEmpty()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceDark, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                VText("${selectedUserIds.size} عضو انتخاب‌شده", 12, color = Muted)
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { selectedUserIds.clear() }) {
+                    Text("پاک‌کردن انتخاب", color = Muted)
+                }
+                TextButton(onClick = { showGroupDialog = true }) {
+                    Text("ساخت گروه", color = Accent)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        if (permissionDenied) {
+            Box(
+                Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    VText("برای نمایش دفترچه تلفن، دسترسی مخاطبین لازم است.", 13, color = Muted)
+                    Spacer(Modifier.height(12.dp))
+                    VButton("دادن دسترسی", Modifier.fillMaxWidth()) {
+                        permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
                     }
                 }
             }
-            searched -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                VText("نتیجه‌ای پیدا نشد", 14, color = Muted)
+        } else if (loading && contacts.isEmpty()) {
+            Box(
+                Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = Accent)
             }
-            else -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    VText("برای پیدا کردن افراد، نام یا نام کاربری را جست‌وجو کن.", 12, color = Muted)
-                    Spacer(Modifier.height(18.dp))
-                    VButton("گفتگوی جدید", Modifier.fillMaxWidth()) { onNewChat() }
+        } else if (contacts.isEmpty()) {
+            Box(
+                Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                VText(error.ifBlank { "مخاطبی در دفترچه تلفن پیدا نشد." }, 12, color = Muted)
+            }
+        } else if (filteredContacts.isEmpty()) {
+            Box(
+                Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                VText("نتیجه‌ای پیدا نشد", 13, color = Muted)
+            }
+        } else {
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 16.dp)
+            ) {
+                items(
+                    filteredContacts,
+                    key = { it.normalizedPhone ?: it.phone }
+                ) { contact ->
+                    val user = contact.normalizedPhone?.let { matchedUsers[it] }
+                    val isSelected = user != null && selectedUserIds.contains(user.id)
+
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(SurfaceDark, RoundedCornerShape(16.dp))
+                            .then(
+                                if (user != null) {
+                                    Modifier.clickable { onOpenProfile(user.id.toString()) }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .padding(horizontal = 11.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (user != null) {
+                            Checkbox(
+                                checked = isSelected,
+                                onCheckedChange = { checked ->
+                                    if (checked && !selectedUserIds.contains(user.id)) {
+                                        selectedUserIds.add(user.id)
+                                    } else if (!checked) {
+                                        selectedUserIds.remove(user.id)
+                                    }
+                                },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = Accent,
+                                    uncheckedColor = Muted
+                                )
+                            )
+                        } else {
+                            Spacer(Modifier.width(8.dp))
+                        }
+
+                        ProfileAvatar(
+                            avatarUrl = user?.avatarUrl,
+                            fallback = contact.name.take(1),
+                            size = 44
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            VText(contact.name, 13, bold = true, maxLines = 1)
+                            Spacer(Modifier.height(3.dp))
+                            VText(
+                                if (user != null) "عضو VYRO" else contact.phone,
+                                10,
+                                color = if (user != null) Color(0xFF8BC7A8) else Muted,
+                                maxLines = 1
+                            )
+                        }
+
+                        if (user != null) {
+                            TextButton(
+                                onClick = { onStartChat(user.id) }
+                            ) {
+                                Text("گفتگو", color = Accent)
+                            }
+                        } else {
+                            TextButton(
+                                onClick = {
+                                    val body = "سلام! من از VYRO Chat استفاده می‌کنم. برای ارتباط راحت‌تر می‌تونی به ما بپیوندی.\nلینک دانلود رسمی VYRO Chat: (به‌زودی)"
+                                    val smsIntent = Intent(Intent.ACTION_SENDTO).apply {
+                                        data = Uri.parse("smsto:${contact.phone}")
+                                        putExtra("sms_body", body)
+                                    }
+                                    try {
+                                        context.startActivity(smsIntent)
+                                    } catch (_: Exception) {
+                                        Toast.makeText(
+                                            context,
+                                            "برنامه پیامک در دسترس نیست.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            ) {
+                                Text("دعوت", color = Accent)
+                            }
+                        }
+                    }
                 }
             }
+        }
+
+        if (error.isNotBlank() && contacts.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            VText(error, 10, color = ErrorColor)
         }
     }
 }
@@ -1879,18 +2264,18 @@ private fun ContactsScreen(
 @Composable
 private fun PublicUserProfileScreen(
     token: String,
-    username: String,
+    userId: String,
     onBack: () -> Unit,
     onStartChat: (String) -> Unit
 ) {
-    var profile by remember(username) { mutableStateOf<ApiClient.PublicUserProfile?>(null) }
-    var loading by remember(username) { mutableStateOf(true) }
-    var error by remember(username) { mutableStateOf("") }
+    var profile by remember(userId) { mutableStateOf<ApiClient.PublicUserProfile?>(null) }
+    var loading by remember(userId) { mutableStateOf(true) }
+    var error by remember(userId) { mutableStateOf("") }
 
-    LaunchedEffect(username, token) {
+    LaunchedEffect(userId, token) {
         loading = true
         error = ""
-        ApiClient.getPublicProfile(token, username) { result ->
+        ApiClient.getPublicProfile(token, userId.toIntOrNull() ?: 0) { result ->
             loading = false
             result.onSuccess { profile = it }
             result.onFailure { error = it.message ?: "دریافت پروفایل ناموفق بود" }
@@ -1911,18 +2296,13 @@ private fun PublicUserProfileScreen(
                 ProfileAvatar(item.avatarUrl, item.displayName.take(1), 112)
                 Spacer(Modifier.height(15.dp))
                 VText(item.displayName, 21, bold = true)
-                Spacer(Modifier.height(5.dp))
-                VText("@${item.username}", 12, color = Muted)
                 Spacer(Modifier.height(24.dp))
                 if (!item.bio.isNullOrBlank()) {
                     ProfileInfoRow("درباره من", item.bio!!)
                 }
-                if (!item.phone.isNullOrBlank()) {
-                    ProfileInfoRow("شماره تلفن", item.phone!!)
-                }
                 Spacer(Modifier.weight(1f))
                 VButton("شروع گفتگو با این کاربر", Modifier.fillMaxWidth()) {
-                    onStartChat(item.username)
+                    onStartChat(userId)
                 }
             }
         }
@@ -2132,7 +2512,7 @@ private fun AccountScreen(
                 Spacer(Modifier.height(5.dp))
 
                 VText(
-                    "@$username",
+                    "حساب VYRO",
                     11,
                     color = Muted
                 )
@@ -2166,7 +2546,6 @@ private fun ProfileScreen(
     val scope = rememberCoroutineScope()
 
     var nameInput by remember { mutableStateOf(displayName) }
-    var usernameInput by remember { mutableStateOf(username) }
     var phoneInput by remember { mutableStateOf("") }
     var bioInput by remember { mutableStateOf("") }
     var avatarUrl by remember { mutableStateOf<String?>(null) }
@@ -2179,7 +2558,6 @@ private fun ProfileScreen(
 
     fun applyProfile(profile: ApiClient.UserProfile) {
         nameInput = profile.displayName
-        usernameInput = profile.username
         phoneInput = profile.phone ?: ""
         bioInput = profile.bio ?: ""
         avatarUrl = profile.avatarUrl
@@ -2355,27 +2733,22 @@ private fun ProfileScreen(
 
                     Spacer(Modifier.height(16.dp))
 
-                    VText("نام کاربری", 12, color = Muted)
+                    VText("شماره تلفن حساب", 12, color = Muted)
 
                     Spacer(Modifier.height(7.dp))
 
-                    VInput(
-                        usernameInput,
-                        { usernameInput = it },
-                        "نام کاربری"
-                    )
-
-                    Spacer(Modifier.height(16.dp))
-
-                    VText("شماره تلفن (اختیاری)", 12, color = Muted)
-
-                    Spacer(Modifier.height(7.dp))
-
-                    VInput(
-                        phoneInput,
-                        { phoneInput = it },
-                        "شماره تلفن"
-                    )
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(SurfaceDark, RoundedCornerShape(15.dp))
+                            .padding(15.dp)
+                    ) {
+                        VText(
+                            phoneInput.ifBlank { "شماره ثبت‌شده حساب" },
+                            14,
+                            color = if (phoneInput.isBlank()) Muted else Color.White
+                        )
+                    }
 
                     Spacer(Modifier.height(16.dp))
 
@@ -2426,8 +2799,6 @@ private fun ProfileScreen(
                     successMessage = ""
 
                     val cleanName = nameInput.trim()
-                    val cleanUsername = usernameInput.trim()
-                        .removePrefix("@")
                     val cleanPhone = phoneInput.trim()
                     val cleanBio = bioInput.trim()
 
@@ -2440,15 +2811,6 @@ private fun ProfileScreen(
                             error = "نام نمایشی نباید بیشتر از ۱۰۰ کاراکتر باشد."
                         }
 
-                        !Regex("^[A-Za-z0-9_]{3,50}$")
-                            .matches(cleanUsername) -> {
-                            error = "نام کاربری باید ۳ تا ۵۰ کاراکتر و فقط شامل حروف انگلیسی، عدد یا _ باشد."
-                        }
-
-                        cleanPhone.length > 20 -> {
-                            error = "شماره تلفن نباید بیشتر از ۲۰ کاراکتر باشد."
-                        }
-
                         cleanBio.length > 500 -> {
                             error = "بیو نباید بیشتر از ۵۰۰ کاراکتر باشد."
                         }
@@ -2458,9 +2820,7 @@ private fun ProfileScreen(
 
                             ApiClient.updateProfile(
                                 token,
-                                cleanUsername,
                                 cleanName,
-                                cleanPhone,
                                 cleanBio
                             ) { result ->
                                 saving = false
@@ -2468,7 +2828,7 @@ private fun ProfileScreen(
                                 result.onSuccess {
                                     val updatedProfile =
                                         ApiClient.UserProfile(
-                                            username = cleanUsername,
+                                            username = "",
                                             displayName = cleanName,
                                             phone = cleanPhone
                                                 .takeIf { it.isNotBlank() },
