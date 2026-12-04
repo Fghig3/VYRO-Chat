@@ -764,7 +764,11 @@ private fun ChatListItem(
             .padding(13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ProfileAvatar(            avatarUrl = chat.avatarUrl ?: chat.otherUserAvatarUrl,\n            fallback = chat.title.take(1),\n            size = 52\n        )
+                ProfileAvatar(
+            avatarUrl = chat.avatarUrl ?: chat.otherUserAvatarUrl,
+            fallback = chat.title.take(1),
+            size = 52
+        )
 
         Spacer(Modifier.width(12.dp))
 
