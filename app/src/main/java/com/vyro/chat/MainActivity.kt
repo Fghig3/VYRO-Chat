@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.widget.Toast
+import org.json.JSONObject
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,6 +26,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -36,6 +38,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -56,6 +59,7 @@ import kotlinx.coroutines.withContext
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.TimeZone
 
 private val Background = Color(0xFF080A09)
 private val SurfaceDark = Color(0xFF14251E)
@@ -465,6 +469,10 @@ fun VYROApp() {
     LaunchedEffect(token) {
         if (token.isNotBlank()) {
             refreshChats()
+            while (true) {
+                delay(5000)
+                refreshChats()
+            }
         }
     }
 
@@ -936,6 +944,22 @@ private fun ChatListItem(
 
             Spacer(Modifier.height(5.dp))
 
+            if (chat.unreadCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
+                        .background(Color(0xFF080A09), CircleShape)
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VText(
+                        if (chat.unreadCount > 99) "99+" else chat.unreadCount.toString(),
+                        10,
+                        color = Color.White,
+                        bold = true
+                    )
+                }
+            }
         }
     }
 }
@@ -1256,6 +1280,9 @@ private fun ChatScreen(
             result.onSuccess { serverMessages ->
                 messages.clear()
                 messages.addAll(serverMessages)
+                ApiClient.markRead(token, chat.id) {
+                    onRefreshChats()
+                }
             }
 
             result.onFailure {
@@ -1731,6 +1758,7 @@ private fun ChatScreen(
                             )
                         }
                     }
+                    }
                 }
             }
         }
@@ -2005,6 +2033,10 @@ private fun ContactsScreen(
             (contact.normalizedPhone?.contains(query, ignoreCase = true) == true)
     }
 
+    val orderedContacts = filteredContacts.sortedBy { contact ->
+        if (contact.normalizedPhone?.let { matchedUsers.containsKey(it) } == true) 0 else 1
+    }
+
     if (showGroupDialog) {
         Dialog(
             onDismissRequest = {
@@ -2164,14 +2196,27 @@ private fun ContactsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                items(
-                    filteredContacts,
-                    key = { it.normalizedPhone ?: it.phone }
-                ) { contact ->
+                itemsIndexed(
+                    orderedContacts,
+                    key = { _, contact -> contact.normalizedPhone ?: contact.phone }
+                ) { index, contact ->
                     val user = contact.normalizedPhone?.let { matchedUsers[it] }
                     val isSelected = user != null && selectedUserIds.contains(user.id)
-
-                    Row(
+                    val isMember = user != null
+                    val previousIsMember = if (index > 0) {
+                        orderedContacts[index - 1].normalizedPhone?.let { matchedUsers.containsKey(it) } == true
+                    } else null
+                    Column {
+                        if (index == 0 || previousIsMember != isMember) {
+                            VText(
+                                if (isMember) "اعضای VYRO" else "دعوت به VYRO",
+                                13,
+                                color = if (isMember) Color(0xFF8BC7A8) else Muted,
+                                bold = true
+                            )
+                            Spacer(Modifier.height(3.dp))
+                        }
+                        Row(
                         Modifier
                             .fillMaxWidth()
                             .background(SurfaceDark, RoundedCornerShape(16.dp))
@@ -2249,6 +2294,7 @@ private fun ContactsScreen(
                                 Text("دعوت", color = Accent)
                             }
                         }
+                    }
                     }
                 }
             }
@@ -2348,36 +2394,18 @@ private fun SettingsNavigation(
             }
         )
 
-        "حریم خصوصی و امنیت" -> InformationSettingsScreen(
+        "حریم خصوصی و امنیت" -> SyncedSettingsScreen(
+            token = token,
             title = "حریم خصوصی و امنیت",
-            description = "امنیت حساب و حریم خصوصی در VYRO",
-            details = listOf(
-                "ارتباط حساب با سرور",
-                "مدیریت نشست ورود",
-                "خروج از حساب در بخش حساب کاربری"
-            ),
-            onBack = onBack
+            onBack = onBack,
+            privacyMode = true
         )
 
-        "اعلان‌ها" -> ToggleSettingsScreen(
-            title = "اعلان‌ها",
-            options = listOf(
-                "اعلان پیام‌های جدید",
-                "صدای اعلان",
-                "لرزش"
-            ),
-            context = LocalContext.current,
-            onBack = onBack
-        )
-
-        "گفتگوها" -> ToggleSettingsScreen(
+        "گفتگوها" -> SyncedSettingsScreen(
+            token = token,
             title = "گفتگوها",
-            options = listOf(
-                "نمایش پیش‌نمایش پیام",
-                "اسکرول خودکار پیام‌ها"
-            ),
-            context = LocalContext.current,
-            onBack = onBack
+            onBack = onBack,
+            privacyMode = false
         )
 
         "زبان" -> LanguageSettingsScreen(
@@ -2399,6 +2427,109 @@ private fun SettingsNavigation(
         else -> SettingsScreen(
             onOpen = onOpen
         )
+    }
+}
+
+@Composable
+private fun SyncedSettingsScreen(
+    token: String,
+    title: String,
+    onBack: () -> Unit,
+    privacyMode: Boolean
+) {
+    val context = LocalContext.current
+    var settings by remember { mutableStateOf(ApiClient.UserSettings()) }
+    var loading by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+
+    fun persist(next: ApiClient.UserSettings) {
+        settings = next
+        saving = true
+        ApiClient.updateUserSettings(token, next) { result ->
+            saving = false
+            result.onFailure {
+                error = "ذخیره آنلاین انجام نشد؛ تغییرات روی این دستگاه باقی ماند."
+                context.getSharedPreferences("vyro_settings", Context.MODE_PRIVATE)
+                    .edit().putString("pending_settings", JSONObject()
+                        .put("online_visible", next.onlineVisible)
+                        .put("last_seen_visible", next.lastSeenVisible)
+                        .put("avatar_visible", next.avatarVisible)
+                        .put("phone_visible", next.phoneVisible)
+                        .put("auto_download_media", next.autoDownloadMedia)
+                        .put("save_received_media", next.saveReceivedMedia)
+                        .put("confirm_delete_chat", next.confirmDeleteChat)
+                        .toString()).apply()
+            }
+            result.onSuccess {
+                error = ""
+                context.getSharedPreferences("vyro_settings", Context.MODE_PRIVATE)
+                    .edit().remove("pending_settings").apply()
+            }
+        }
+    }
+
+    LaunchedEffect(token) {
+        val prefs = context.getSharedPreferences("vyro_settings", Context.MODE_PRIVATE)
+        val pending = prefs.getString("pending_settings", null)
+        if (!pending.isNullOrBlank()) {
+            try {
+                val json = JSONObject(pending)
+                val queued = ApiClient.UserSettings(
+                    json.optBoolean("online_visible", true),
+                    json.optBoolean("last_seen_visible", true),
+                    json.optBoolean("avatar_visible", true),
+                    json.optBoolean("phone_visible", false),
+                    json.optBoolean("auto_download_media", true),
+                    json.optBoolean("save_received_media", false),
+                    json.optBoolean("confirm_delete_chat", true)
+                )
+                ApiClient.updateUserSettings(token, queued) { result ->
+                    if (result.isSuccess) prefs.edit().remove("pending_settings").apply()
+                }
+            } catch (_: Exception) { }
+        }
+        ApiClient.getUserSettings(token) { result ->
+            loading = false
+            result.onSuccess { settings = it }
+            result.onFailure { error = "دریافت تنظیمات از سرور ناموفق بود." }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(18.dp)) {
+        Header(title, onBack)
+        Spacer(Modifier.height(18.dp))
+        if (loading) {
+            VText("در حال دریافت تنظیمات...", 13, color = Muted)
+        } else {
+            val rows = if (privacyMode) listOf(
+                Triple("نمایش آنلاین بودن", settings.onlineVisible, { v: Boolean -> settings.copy(onlineVisible = v) }),
+                Triple("نمایش آخرین بازدید", settings.lastSeenVisible, { v: Boolean -> settings.copy(lastSeenVisible = v) }),
+                Triple("نمایش تصویر پروفایل", settings.avatarVisible, { v: Boolean -> settings.copy(avatarVisible = v) }),
+                Triple("نمایش شماره موبایل", settings.phoneVisible, { v: Boolean -> settings.copy(phoneVisible = v) })
+            ) else listOf(
+                Triple("دانلود خودکار رسانه‌ها", settings.autoDownloadMedia, { v: Boolean -> settings.copy(autoDownloadMedia = v) }),
+                Triple("ذخیره رسانه‌های دریافتی", settings.saveReceivedMedia, { v: Boolean -> settings.copy(saveReceivedMedia = v) }),
+                Triple("تأیید پیش از حذف گفتگو", settings.confirmDeleteChat, { v: Boolean -> settings.copy(confirmDeleteChat = v) })
+            )
+            rows.forEach { (label, checked, makeNext) ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .padding(vertical = 6.dp)
+                        .background(SurfaceDark, RoundedCornerShape(15.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    VText(label, 13, Modifier.weight(1f))
+                    Switch(
+                        checked = checked,
+                        onCheckedChange = { persist(makeNext(it)) }
+                    )
+                }
+            }
+        }
+        if (saving) VText("در حال ذخیره...", 11, color = Muted)
+        if (error.isNotBlank()) VText(error, 11, color = ErrorColor)
     }
 }
 
@@ -2457,7 +2588,6 @@ private fun SettingsScreen(
         listOf(
             "حساب کاربری",
             "حریم خصوصی و امنیت",
-            "اعلان‌ها",
             "گفتگوها",
             "زبان",
             "درباره وایرو"
@@ -3213,6 +3343,7 @@ private fun formatTime(value: String?): String {
             Locale.US
         )
 
+        input.timeZone = TimeZone.getTimeZone("UTC")
         val date = input.parse(value) ?: return value
 
         SimpleDateFormat(

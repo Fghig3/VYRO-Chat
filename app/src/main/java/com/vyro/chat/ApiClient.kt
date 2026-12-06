@@ -37,7 +37,8 @@ object ApiClient {
         val lastSenderName: String?,
         val memberCount: Int,
         val avatarUrl: String? = null,
-        val otherUserAvatarUrl: String? = null
+        val otherUserAvatarUrl: String? = null,
+        val unreadCount: Int = 0
     )
 
     data class ChatMessage(
@@ -78,6 +79,16 @@ object ApiClient {
         val avatarUrl: String?,
         val bio: String?,
         val matchedPhone: String? = null
+    )
+
+    data class UserSettings(
+        val onlineVisible: Boolean = true,
+        val lastSeenVisible: Boolean = true,
+        val avatarVisible: Boolean = true,
+        val phoneVisible: Boolean = false,
+        val autoDownloadMedia: Boolean = true,
+        val saveReceivedMedia: Boolean = false,
+        val confirmDeleteChat: Boolean = true
     )
 
     private fun nullableInt(
@@ -348,7 +359,8 @@ object ApiClient {
                         otherUserAvatarUrl = nullableString(
                             item,
                             "other_user_avatar_url"
-                        )
+                        ),
+                        unreadCount = item.optInt("unread_count", 0).coerceAtLeast(0)
                     )
 
                     if (
@@ -367,6 +379,22 @@ object ApiClient {
                 mainHandler.post {
                     callback(Result.failure(e))
                 }
+            }
+        }.start()
+    }
+
+    fun markRead(
+        token: String,
+        chatId: Int,
+        callback: (Result<Unit>) -> Unit = {}
+    ) {
+        Thread {
+            try {
+                val body = JSONObject().put("chat_id", chatId)
+                request(BASE_URL + "mark_read.php", "POST", token, body)
+                mainHandler.post { callback(Result.success(Unit)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
             }
         }.start()
     }
@@ -669,6 +697,53 @@ object ApiClient {
     }
 
     // دریافت پروفایل کاربر خودمان
+    fun getUserSettings(
+        token: String,
+        callback: (Result<UserSettings>) -> Unit
+    ) {
+        Thread {
+            try {
+                val json = request(BASE_URL + "user_settings.php", "GET", token)
+                val data = json.optJSONObject("settings") ?: JSONObject()
+                val settings = UserSettings(
+                    onlineVisible = data.optBoolean("online_visible", true),
+                    lastSeenVisible = data.optBoolean("last_seen_visible", true),
+                    avatarVisible = data.optBoolean("avatar_visible", true),
+                    phoneVisible = data.optBoolean("phone_visible", false),
+                    autoDownloadMedia = data.optBoolean("auto_download_media", true),
+                    saveReceivedMedia = data.optBoolean("save_received_media", false),
+                    confirmDeleteChat = data.optBoolean("confirm_delete_chat", true)
+                )
+                mainHandler.post { callback(Result.success(settings)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
+            }
+        }.start()
+    }
+
+    fun updateUserSettings(
+        token: String,
+        settings: UserSettings,
+        callback: (Result<Unit>) -> Unit
+    ) {
+        Thread {
+            try {
+                val body = JSONObject()
+                    .put("online_visible", settings.onlineVisible)
+                    .put("last_seen_visible", settings.lastSeenVisible)
+                    .put("avatar_visible", settings.avatarVisible)
+                    .put("phone_visible", settings.phoneVisible)
+                    .put("auto_download_media", settings.autoDownloadMedia)
+                    .put("save_received_media", settings.saveReceivedMedia)
+                    .put("confirm_delete_chat", settings.confirmDeleteChat)
+                request(BASE_URL + "user_settings.php", "POST", token, body)
+                mainHandler.post { callback(Result.success(Unit)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
+            }
+        }.start()
+    }
+
     fun getProfile(
         token: String,
         callback: (Result<UserProfile>) -> Unit
@@ -731,7 +806,7 @@ object ApiClient {
                     id = profile.optInt("id"),
                     username = "",
                     displayName = profile.optString("display_name"),
-                    phone = null,
+                    phone = nullableString(profile, "phone"),
                     avatarUrl = nullableString(profile, "avatar_url"),
                     bio = nullableString(profile, "bio")
                 )
