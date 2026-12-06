@@ -1758,7 +1758,6 @@ private fun ChatScreen(
                             )
                         }
                     }
-                    }
                 }
             }
         }
