@@ -11,9 +11,8 @@ import java.net.URLEncoder
 
 object ApiClient {
 
-    private const val BASE_URL =
-        "http://192.168.43.249/vyro-api/"
-
+ private const val BASE_URL =
+        "https://5.144.133.108/vyro-api/"
     private val mainHandler = Handler(Looper.getMainLooper())
 
     data class LoginResult(

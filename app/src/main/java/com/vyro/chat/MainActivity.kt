@@ -71,8 +71,7 @@ private val OtherMessageColor = Color(0xFF202B25)
 private val ErrorColor = Color(0xFFFF7777)
 
 private const val SESSION_PREFS = "vyro_session"
-private const val API_BASE_URL = "http://192.168.43.249/vyro-api/"
-
+private const val API_BASE_URL = "https://5.144.133.108/vyro-api/"
 
 private data class DeviceContact(
     val name: String,
