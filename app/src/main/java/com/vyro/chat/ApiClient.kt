@@ -11,8 +11,9 @@ import java.net.URLEncoder
 
 object ApiClient {
 
- private const val BASE_URL =
+    private const val BASE_URL =
         "https://5.144.133.108/vyro-api/"
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     data class LoginResult(
@@ -78,6 +79,22 @@ object ApiClient {
         val avatarUrl: String?,
         val bio: String?,
         val matchedPhone: String? = null
+    )
+
+    data class GroupMember(
+        val id: Int,
+        val displayName: String,
+        val avatarUrl: String?,
+        val role: String
+    )
+
+    data class GroupInfo(
+        val id: Int,
+        val title: String,
+        val description: String?,
+        val avatarUrl: String?,
+        val myRole: String,
+        val members: List<GroupMember>
     )
 
     data class UserSettings(
@@ -1014,6 +1031,105 @@ object ApiClient {
                     callback(Result.success(avatarUrl))
                 }
 
+            } catch (e: Exception) {
+                mainHandler.post {
+                    callback(Result.failure(e))
+                }
+            }
+        }.start()
+    }
+
+    // اطلاعات و اعضای گروه
+    fun getGroup(
+        token: String,
+        chatId: Int,
+        callback: (Result<GroupInfo>) -> Unit
+    ) {
+        Thread {
+            try {
+                if (chatId <= 0) {
+                    throw Exception("شناسه گروه معتبر نیست")
+                }
+
+                val json = request(
+                    BASE_URL + "get_group.php?chat_id=$chatId",
+                    "GET",
+                    token
+                )
+
+                val group = json.getJSONObject("group")
+                val array = json.getJSONArray("members")
+                val members = mutableListOf<GroupMember>()
+
+                for (i in 0 until array.length()) {
+                    val item = array.getJSONObject(i)
+                    members.add(
+                        GroupMember(
+                            id = item.optInt("id"),
+                            displayName = item.optString("display_name"),
+                            avatarUrl = nullableString(item, "avatar_url"),
+                            role = item.optString("role", "member")
+                        )
+                    )
+                }
+
+                val info = GroupInfo(
+                    id = group.optInt("id"),
+                    title = group.optString("title"),
+                    description = nullableString(group, "description"),
+                    avatarUrl = nullableString(group, "avatar_url"),
+                    myRole = group.optString("my_role", "member"),
+                    members = members
+                )
+
+                mainHandler.post {
+                    callback(Result.success(info))
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    callback(Result.failure(e))
+                }
+            }
+        }.start()
+    }
+
+    // مدیریت گروه: update_info, add_members, remove_member,
+    // set_admin, remove_admin, leave, delete
+    fun manageGroup(
+        token: String,
+        chatId: Int,
+        action: String,
+        fields: Map<String, Any> = emptyMap(),
+        callback: (Result<Boolean>) -> Unit
+    ) {
+        Thread {
+            try {
+                if (chatId <= 0) {
+                    throw Exception("شناسه گروه معتبر نیست")
+                }
+
+                val body = JSONObject()
+                body.put("chat_id", chatId)
+                body.put("action", action)
+
+                fields.forEach { (key, value) ->
+                    if (value is List<*>) {
+                        body.put(key, org.json.JSONArray(value))
+                    } else {
+                        body.put(key, value)
+                    }
+                }
+
+                request(
+                    BASE_URL + "group_manage.php",
+                    "POST",
+                    token,
+                    body
+                )
+
+                mainHandler.post {
+                    callback(Result.success(true))
+                }
             } catch (e: Exception) {
                 mainHandler.post {
                     callback(Result.failure(e))

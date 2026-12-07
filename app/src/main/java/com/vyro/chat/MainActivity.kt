@@ -73,6 +73,7 @@ private val ErrorColor = Color(0xFFFF7777)
 private const val SESSION_PREFS = "vyro_session"
 private const val API_BASE_URL = "https://5.144.133.108/vyro-api/"
 
+
 private data class DeviceContact(
     val name: String,
     val phone: String,
@@ -343,6 +344,10 @@ fun VYROApp() {
         mutableStateOf<String?>(null)
     }
 
+    var showGroupProfile by remember {
+        mutableStateOf(false)
+    }
+
     var currentPage by remember {
         mutableStateOf("گفتگوها")
     }
@@ -519,6 +524,31 @@ fun VYROApp() {
                 )
             }
 
+            selectedChat != null && showGroupProfile -> {
+                GroupInfoScreen(
+                    token = token,
+                    chat = selectedChat!!,
+                    myUserId = userId,
+                    onBack = {
+                        val currentId = selectedChat!!.id
+                        showGroupProfile = false
+                        ApiClient.getChats(token) { result ->
+                            result.onSuccess { serverChats ->
+                                chats.clear()
+                                chats.addAll(serverChats)
+                                selectedChat = serverChats.firstOrNull { it.id == currentId }
+                                    ?: selectedChat
+                            }
+                        }
+                    },
+                    onLeft = {
+                        showGroupProfile = false
+                        selectedChat = null
+                        refreshChats()
+                    }
+                )
+            }
+
             selectedChat != null -> {
                 ChatScreen(
                     chat = selectedChat!!,
@@ -533,6 +563,9 @@ fun VYROApp() {
                     },
                     onOpenProfile = { target ->
                         if (!target.isNullOrBlank()) publicProfileUsername = target
+                    },
+                    onOpenGroup = {
+                        showGroupProfile = true
                     }
                 )
             }
@@ -1179,7 +1212,8 @@ private fun ChatScreen(
     userId: Int,
     onBack: () -> Unit,
     onRefreshChats: () -> Unit,
-    onOpenProfile: (String?) -> Unit
+    onOpenProfile: (String?) -> Unit,
+    onOpenGroup: () -> Unit = {}
 ) {
     val messages = remember(chat.id) {
         mutableStateListOf<ApiClient.ChatMessage>()
@@ -1640,7 +1674,7 @@ private fun ChatScreen(
             Box(
                 Modifier.clickable {
                     if (chat.type == "group") {
-                        if (!uploadingGroupAvatar) groupAvatarPicker.launch("image/*")
+                        onOpenGroup()
                     } else {
                         onOpenProfile(chat.otherUserId?.toString())
                     }
@@ -1660,7 +1694,7 @@ private fun ChatScreen(
                     .weight(1f)
                     .clickable {
                         if (chat.type == "private") onOpenProfile(chat.otherUserId?.toString())
-                        else if (!uploadingGroupAvatar) groupAvatarPicker.launch("image/*")
+                        else onOpenGroup()
                     }
             ) {
                 VText(
@@ -2347,6 +2381,553 @@ private fun PublicUserProfileScreen(
                 Spacer(Modifier.weight(1f))
                 VButton("شروع گفتگو با این کاربر", Modifier.fillMaxWidth()) {
                     onStartChat(userId)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupInputField(
+    value: String,
+    onChange: (String) -> Unit,
+    hint: String,
+    singleLine: Boolean = true
+) {
+    BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = singleLine,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(SurfaceLight, RoundedCornerShape(12.dp))
+            .padding(13.dp),
+        textStyle = TextStyle(
+            color = Color.White,
+            fontSize = 14.sp
+        ),
+        decorationBox = { inner ->
+            Box {
+                if (value.isEmpty()) {
+                    Text(
+                        localizedText(hint),
+                        color = Muted,
+                        fontSize = 13.sp
+                    )
+                }
+                inner()
+            }
+        }
+    )
+}
+
+@Composable
+private fun GroupInfoScreen(
+    token: String,
+    chat: ApiClient.ChatInfo,
+    myUserId: Int,
+    onBack: () -> Unit,
+    onLeft: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var group by remember(chat.id) { mutableStateOf<ApiClient.GroupInfo?>(null) }
+    var loading by remember(chat.id) { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+
+    var showEdit by remember { mutableStateOf(false) }
+    var editTitle by remember { mutableStateOf("") }
+    var editDescription by remember { mutableStateOf("") }
+    var showAdd by remember { mutableStateOf(false) }
+    var addPhone by remember { mutableStateOf("") }
+    var selectedMember by remember { mutableStateOf<ApiClient.GroupMember?>(null) }
+    var showLeave by remember { mutableStateOf(false) }
+    var showDelete by remember { mutableStateOf(false) }
+
+    fun load() {
+        ApiClient.getGroup(token, chat.id) { result ->
+            loading = false
+            result.onSuccess {
+                group = it
+                error = ""
+            }
+            result.onFailure {
+                error = it.message ?: "دریافت اطلاعات گروه ناموفق بود"
+            }
+        }
+    }
+
+    fun manage(
+        action: String,
+        fields: Map<String, Any> = emptyMap(),
+        onDone: () -> Unit = {}
+    ) {
+        if (busy) return
+        busy = true
+        error = ""
+        ApiClient.manageGroup(token, chat.id, action, fields) { result ->
+            busy = false
+            result.onSuccess { onDone() }
+            result.onFailure {
+                error = it.message ?: "عملیات ناموفق بود"
+            }
+        }
+    }
+
+    LaunchedEffect(chat.id) { load() }
+
+    val avatarPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null && !busy) {
+            scope.launch {
+                try {
+                    val imageData = withContext(Dispatchers.IO) {
+                        val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+                        val bytes = context.contentResolver.openInputStream(uri)
+                            ?.use { it.readBytes() }
+                            ?: throw Exception("خواندن تصویر ناموفق بود")
+                        mime to bytes
+                    }
+
+                    if (imageData.second.size > 5 * 1024 * 1024) {
+                        error = "حجم تصویر نباید بیشتر از ۵ مگابایت باشد."
+                        return@launch
+                    }
+
+                    val mimeType = imageData.first.lowercase()
+                    val extension = when (mimeType) {
+                        "image/png" -> "png"
+                        "image/webp" -> "webp"
+                        "image/jpeg", "image/jpg" -> "jpg"
+                        else -> {
+                            error = "فرمت تصویر باید JPG، PNG یا WebP باشد."
+                            return@launch
+                        }
+                    }
+
+                    busy = true
+                    error = ""
+                    ApiClient.uploadGroupAvatar(
+                        token,
+                        chat.id,
+                        "group_avatar.$extension",
+                        mimeType,
+                        imageData.second
+                    ) { result ->
+                        busy = false
+                        result.onSuccess { load() }
+                        result.onFailure {
+                            error = it.message ?: "آپلود عکس گروه ناموفق بود"
+                        }
+                    }
+                } catch (e: Exception) {
+                    error = e.message ?: "خواندن تصویر ناموفق بود"
+                }
+            }
+        }
+    }
+
+    val info = group
+    val isOwner = info?.myRole == "owner"
+    val canManage = isOwner || info?.myRole == "admin"
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(18.dp)
+    ) {
+        Header("اطلاعات گروه", onBack)
+        Spacer(Modifier.height(12.dp))
+
+        when {
+            loading -> {
+                Box(
+                    Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = Accent)
+                }
+            }
+
+            info == null -> {
+                VText(error.ifBlank { "اطلاعات گروه در دسترس نیست" }, 12, color = ErrorColor)
+                Spacer(Modifier.height(14.dp))
+                VButton("تلاش دوباره", Modifier.fillMaxWidth()) {
+                    loading = true
+                    load()
+                }
+            }
+
+            else -> {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    item {
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                Modifier.clickable {
+                                    if (canManage && !busy) avatarPicker.launch("image/*")
+                                }
+                            ) {
+                                ProfileAvatar(
+                                    avatarUrl = info.avatarUrl,
+                                    fallback = info.title.take(1),
+                                    size = 112
+                                )
+                            }
+
+                            if (canManage) {
+                                Spacer(Modifier.height(6.dp))
+                                VText(
+                                    if (busy) "در حال انجام..." else "برای تغییر عکس بزنید",
+                                    10,
+                                    color = Muted
+                                )
+                            }
+
+                            Spacer(Modifier.height(12.dp))
+                            VText(info.title, 21, bold = true)
+                            Spacer(Modifier.height(4.dp))
+                            VText(
+                                if (activeLanguage == "en") "${info.members.size} members"
+                                else "${info.members.size} عضو",
+                                11,
+                                color = Muted
+                            )
+                            Spacer(Modifier.height(18.dp))
+                        }
+
+                        if (!info.description.isNullOrBlank()) {
+                            ProfileInfoRow("توضیحات", info.description)
+                        }
+
+                        if (error.isNotBlank()) {
+                            VText(error, 11, color = ErrorColor)
+                            Spacer(Modifier.height(8.dp))
+                        }
+
+                        if (canManage) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                VButton("ویرایش اطلاعات", Modifier.weight(1f)) {
+                                    editTitle = info.title
+                                    editDescription = info.description ?: ""
+                                    showEdit = true
+                                }
+                                VButton("افزودن عضو", Modifier.weight(1f)) {
+                                    addPhone = ""
+                                    error = ""
+                                    showAdd = true
+                                }
+                            }
+                            Spacer(Modifier.height(16.dp))
+                        }
+
+                        VText("اعضا", 14, bold = true)
+                        Spacer(Modifier.height(8.dp))
+                    }
+
+                    items(info.members) { member ->
+                        val tappable = canManage &&
+                            member.id != myUserId &&
+                            member.role != "owner" &&
+                            (isOwner || member.role == "member")
+
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                                .background(SurfaceDark, RoundedCornerShape(15.dp))
+                                .clickable(enabled = tappable) {
+                                    error = ""
+                                    selectedMember = member
+                                }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ProfileAvatar(
+                                avatarUrl = member.avatarUrl,
+                                fallback = member.displayName.take(1),
+                                size = 40
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            VText(
+                                member.displayName + if (member.id == myUserId) " (شما)" else "",
+                                14,
+                                Modifier.weight(1f),
+                                bold = true,
+                                maxLines = 1
+                            )
+                            when (member.role) {
+                                "owner" -> VText("مالک", 11, color = Accent)
+                                "admin" -> VText("مدیر", 11, color = Accent)
+                            }
+                        }
+                    }
+
+                    item {
+                        Spacer(Modifier.height(14.dp))
+                        TextButton(
+                            onClick = { showLeave = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(localizedText("خروج از گروه"), color = ErrorColor)
+                        }
+                        if (isOwner) {
+                            TextButton(
+                                onClick = { showDelete = true },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(localizedText("حذف گروه"), color = ErrorColor)
+                            }
+                        }
+                        Spacer(Modifier.height(20.dp))
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- ویرایش نام و توضیحات ----------
+    if (showEdit) {
+        Dialog(onDismissRequest = { if (!busy) showEdit = false }) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 290.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = SurfaceDark
+            ) {
+                Column(Modifier.padding(18.dp)) {
+                    VText("ویرایش اطلاعات گروه", 16, bold = true)
+                    Spacer(Modifier.height(15.dp))
+                    GroupInputField(editTitle, { editTitle = it }, "نام گروه")
+                    Spacer(Modifier.height(10.dp))
+                    GroupInputField(editDescription, { editDescription = it }, "توضیحات (اختیاری)", false)
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(enabled = !busy, onClick = { showEdit = false }) {
+                            Text(localizedText("انصراف"), color = Muted)
+                        }
+                        TextButton(
+                            enabled = !busy && editTitle.trim().isNotEmpty(),
+                            onClick = {
+                                manage(
+                                    "update_info",
+                                    mapOf(
+                                        "title" to editTitle.trim(),
+                                        "description" to editDescription.trim()
+                                    )
+                                ) {
+                                    showEdit = false
+                                    load()
+                                }
+                            }
+                        ) {
+                            Text(localizedText("ذخیره"), color = Accent)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- افزودن عضو با شماره موبایل ----------
+    if (showAdd) {
+        Dialog(onDismissRequest = { if (!busy) showAdd = false }) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 290.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = SurfaceDark
+            ) {
+                Column(Modifier.padding(18.dp)) {
+                    VText("افزودن عضو", 16, bold = true)
+                    Spacer(Modifier.height(15.dp))
+                    GroupInputField(addPhone, { addPhone = it }, "شماره موبایل کاربر")
+                    if (error.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        VText(error, 11, color = ErrorColor)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(enabled = !busy, onClick = { showAdd = false }) {
+                            Text(localizedText("انصراف"), color = Muted)
+                        }
+                        TextButton(
+                            enabled = !busy && addPhone.trim().isNotEmpty(),
+                            onClick = {
+                                busy = true
+                                error = ""
+                                ApiClient.searchUsers(token, addPhone.trim()) { result ->
+                                    busy = false
+                                    result.onSuccess { users ->
+                                        val user = users.firstOrNull()
+                                        if (user == null) {
+                                            error = "کاربری با این شماره پیدا نشد"
+                                        } else {
+                                            manage(
+                                                "add_members",
+                                                mapOf("member_ids" to listOf(user.id))
+                                            ) {
+                                                showAdd = false
+                                                load()
+                                            }
+                                        }
+                                    }
+                                    result.onFailure {
+                                        error = it.message ?: "جستجوی کاربر ناموفق بود"
+                                    }
+                                }
+                            }
+                        ) {
+                            Text(localizedText("افزودن"), color = Accent)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- عملیات روی یک عضو ----------
+    val member = selectedMember
+    if (member != null) {
+        Dialog(onDismissRequest = { if (!busy) selectedMember = null }) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 290.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = SurfaceDark
+            ) {
+                Column(Modifier.padding(18.dp)) {
+                    VText(member.displayName, 16, bold = true, maxLines = 1)
+                    Spacer(Modifier.height(8.dp))
+
+                    if (isOwner && member.role == "member") {
+                        TextButton(
+                            enabled = !busy,
+                            onClick = {
+                                manage("set_admin", mapOf("user_id" to member.id)) {
+                                    selectedMember = null
+                                    load()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(localizedText("ارتقا به مدیر"), color = Color.White)
+                        }
+                    }
+
+                    if (isOwner && member.role == "admin") {
+                        TextButton(
+                            enabled = !busy,
+                            onClick = {
+                                manage("remove_admin", mapOf("user_id" to member.id)) {
+                                    selectedMember = null
+                                    load()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(localizedText("عزل از مدیری"), color = Color.White)
+                        }
+                    }
+
+                    TextButton(
+                        enabled = !busy,
+                        onClick = {
+                            manage("remove_member", mapOf("user_id" to member.id)) {
+                                selectedMember = null
+                                load()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(localizedText("حذف از گروه"), color = ErrorColor)
+                    }
+
+                    if (error.isNotBlank()) {
+                        VText(error, 11, color = ErrorColor)
+                    }
+
+                    TextButton(
+                        onClick = { selectedMember = null },
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text(localizedText("بستن"), color = Muted)
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- خروج از گروه ----------
+    if (showLeave) {
+        Dialog(onDismissRequest = { if (!busy) showLeave = false }) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 290.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = SurfaceDark
+            ) {
+                Column(Modifier.padding(18.dp)) {
+                    VText("خروج از گروه", 16, bold = true)
+                    Spacer(Modifier.height(10.dp))
+                    VText("مطمئنی می‌خوای از این گروه خارج بشی؟", 13, color = Muted)
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(enabled = !busy, onClick = { showLeave = false }) {
+                            Text(localizedText("انصراف"), color = Muted)
+                        }
+                        TextButton(
+                            enabled = !busy,
+                            onClick = { manage("leave") { onLeft() } }
+                        ) {
+                            Text(localizedText("خروج"), color = ErrorColor)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- حذف گروه (فقط مالک) ----------
+    if (showDelete) {
+        Dialog(onDismissRequest = { if (!busy) showDelete = false }) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 290.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = SurfaceDark
+            ) {
+                Column(Modifier.padding(18.dp)) {
+                    VText("حذف گروه", 16, bold = true)
+                    Spacer(Modifier.height(10.dp))
+                    VText("گروه برای همه‌ی اعضا حذف می‌شه و برنمی‌گرده. مطمئنی؟", 13, color = Muted)
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(enabled = !busy, onClick = { showDelete = false }) {
+                            Text(localizedText("انصراف"), color = Muted)
+                        }
+                        TextButton(
+                            enabled = !busy,
+                            onClick = { manage("delete") { onLeft() } }
+                        ) {
+                            Text(localizedText("حذف"), color = ErrorColor)
+                        }
+                    }
                 }
             }
         }
