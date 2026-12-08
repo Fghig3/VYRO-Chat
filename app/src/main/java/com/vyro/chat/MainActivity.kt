@@ -83,7 +83,7 @@ private fun createSquareCropIntent(context: Context, source: Uri): Intent {
         setToolbarColor(android.graphics.Color.rgb(8, 10, 9))
         setStatusBarColor(android.graphics.Color.rgb(8, 10, 9))
         setToolbarWidgetColor(android.graphics.Color.WHITE)
-        setActiveWidgetColor(android.graphics.Color.rgb(54, 116, 92))
+        setActiveControlsWidgetColor(android.graphics.Color.rgb(54, 116, 92))
         setDimmedLayerColor(android.graphics.Color.BLACK)
         setCircleDimmedLayer(true)
         setShowCropFrame(true)
