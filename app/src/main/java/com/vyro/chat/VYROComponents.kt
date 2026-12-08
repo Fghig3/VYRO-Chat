@@ -420,10 +420,13 @@ private fun NewChatScreen(
             Text("نام گروه", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(9.dp))
             BasicTextField(
+        cursorBrush = SolidColor(Color.White),
                 value = groupName, onValueChange = { groupName = it },
                 modifier = Modifier.fillMaxWidth().background(VSurface, RoundedCornerShape(15.dp)).padding(16.dp),
                 singleLine = true,
-                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 14.sp),
+                textStyle = androidx.compose.ui.text.TextStyle(
+                            textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Start,color = Color.White, fontSize = 14.sp),
                 decorationBox = { inner ->
                     Box {
                         if (groupName.isEmpty()) Text("مثلاً گروه دوستان", color = VMuted, fontSize = 13.sp)
@@ -551,9 +554,12 @@ private fun ChatConversationScreen(
             Text("＋", color = VMuted, fontSize = 25.sp)
             Spacer(Modifier.width(10.dp))
             BasicTextField(
+        cursorBrush = SolidColor(Color.White),
                 value = input, onValueChange = { input = it },
                 modifier = Modifier.weight(1f),
-                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 14.sp),
+                textStyle = androidx.compose.ui.text.TextStyle(
+                            textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Start,color = Color.White, fontSize = 14.sp),
                 decorationBox = { inner ->
                     Box {
                         if (input.isEmpty()) Text("پیامت رو بنویس...", color = VMuted, fontSize = 13.sp)

@@ -319,6 +319,7 @@ private fun LoginInput(
     password: Boolean = false
 ) {
     BasicTextField(
+        cursorBrush = SolidColor(Color.White),
         value = value,
         onValueChange = onValueChange,
         modifier = Modifier
@@ -331,9 +332,10 @@ private fun LoginInput(
             .padding(horizontal = 17.dp),
         singleLine = true,
         textStyle = TextStyle(
+                            textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Start,
             color = LoginText,
             fontSize = 14.sp,
-            textAlign = TextAlign.Start
         ),
         keyboardOptions = KeyboardOptions(
             keyboardType = keyboardType

@@ -38,7 +38,9 @@ object ApiClient {
         val memberCount: Int,
         val avatarUrl: String? = null,
         val otherUserAvatarUrl: String? = null,
-        val unreadCount: Int = 0
+        val unreadCount: Int = 0,
+        val otherUserIsOnline: Boolean? = null,
+        val otherUserLastSeen: String? = null
     )
 
     data class ChatMessage(
@@ -52,7 +54,8 @@ object ApiClient {
         val replyTo: Int?,
         val isEdited: Boolean,
         val isDeleted: Boolean,
-        val createdAt: String
+        val createdAt: String,
+        val receiptStatus: String = "none"
     )
 
     data class UserProfile(
@@ -69,7 +72,9 @@ object ApiClient {
         val displayName: String,
         val phone: String?,
         val avatarUrl: String?,
-        val bio: String?
+        val bio: String?,
+        val isOnline: Boolean? = null,
+        val lastSeen: String? = null
     )
 
     data class SearchUser(
@@ -85,7 +90,9 @@ object ApiClient {
         val id: Int,
         val displayName: String,
         val avatarUrl: String?,
-        val role: String
+        val role: String,
+        val isOnline: Boolean? = null,
+        val lastSeen: String? = null
     )
 
     data class GroupInfo(
@@ -102,6 +109,11 @@ object ApiClient {
         val lastSeenVisible: Boolean = true,
         val avatarVisible: Boolean = true,
         val phoneVisible: Boolean = false,
+        val onlineVisibility: String = "everyone",
+        val lastSeenVisibility: String = "everyone",
+        val avatarVisibility: String = "everyone",
+        val phoneVisibility: String = "nobody",
+        val bioVisibility: String = "everyone",
         val autoDownloadMedia: Boolean = true,
         val saveReceivedMedia: Boolean = false,
         val confirmDeleteChat: Boolean = true
@@ -376,7 +388,9 @@ object ApiClient {
                             item,
                             "other_user_avatar_url"
                         ),
-                        unreadCount = item.optInt("unread_count", 0).coerceAtLeast(0)
+                        unreadCount = item.optInt("unread_count", 0).coerceAtLeast(0),
+                        otherUserIsOnline = if (item.has("other_user_is_online") && !item.isNull("other_user_is_online")) item.optBoolean("other_user_is_online") else null,
+                        otherUserLastSeen = nullableString(item, "other_user_last_seen")
                     )
 
                     if (
@@ -462,7 +476,8 @@ object ApiClient {
                             isDeleted =
                                 item.optInt("is_deleted") == 1,
 
-                            createdAt = item.optString("created_at")
+                            createdAt = item.optString("created_at"),
+                            receiptStatus = item.optString("receipt_status", "none")
                         )
                     )
                 }
@@ -586,6 +601,43 @@ object ApiClient {
                 mainHandler.post {
                     callback(Result.failure(e))
                 }
+            }
+        }.start()
+    }
+
+    // پاک‌کردن تاریخچه فقط برای حساب فعلی
+    fun clearChatHistory(
+        token: String,
+        chatId: Int,
+        callback: (Result<Boolean>) -> Unit
+    ) {
+        Thread {
+            try {
+                val body = JSONObject().put("chat_id", chatId)
+                request(BASE_URL + "clear_chat_history.php", "POST", token, body)
+                mainHandler.post { callback(Result.success(true)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
+            }
+        }.start()
+    }
+
+    // مسدودکردن کاربر
+    fun blockUser(
+        token: String,
+        userId: Int,
+        callback: (Result<Boolean>) -> Unit
+    ) {
+        Thread {
+            try {
+                if (userId <= 0) throw Exception("شناسه کاربر معتبر نیست")
+                val body = JSONObject()
+                    .put("user_id", userId)
+                    .put("action", "block")
+                request(BASE_URL + "blocked_users.php", "POST", token, body)
+                mainHandler.post { callback(Result.success(true)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
             }
         }.start()
     }
@@ -721,11 +773,25 @@ object ApiClient {
             try {
                 val json = request(BASE_URL + "user_settings.php", "GET", token)
                 val data = json.optJSONObject("settings") ?: JSONObject()
+                val onlineVisibility = data.optString("online_visibility").takeIf { it in setOf("nobody", "contacts", "everyone") }
+                    ?: if (data.optBoolean("online_visible", true)) "everyone" else "nobody"
+                val lastSeenVisibility = data.optString("last_seen_visibility").takeIf { it in setOf("nobody", "contacts", "everyone") }
+                    ?: if (data.optBoolean("last_seen_visible", true)) "everyone" else "nobody"
+                val avatarVisibility = data.optString("avatar_visibility").takeIf { it in setOf("nobody", "contacts", "everyone") }
+                    ?: if (data.optBoolean("avatar_visible", true)) "everyone" else "nobody"
+                val phoneVisibility = data.optString("phone_visibility").takeIf { it in setOf("nobody", "contacts", "everyone") }
+                    ?: if (data.optBoolean("phone_visible", false)) "everyone" else "nobody"
+                val bioVisibility = data.optString("bio_visibility").takeIf { it in setOf("nobody", "contacts", "everyone") } ?: "everyone"
                 val settings = UserSettings(
-                    onlineVisible = data.optBoolean("online_visible", true),
-                    lastSeenVisible = data.optBoolean("last_seen_visible", true),
-                    avatarVisible = data.optBoolean("avatar_visible", true),
-                    phoneVisible = data.optBoolean("phone_visible", false),
+                    onlineVisible = onlineVisibility != "nobody",
+                    lastSeenVisible = lastSeenVisibility != "nobody",
+                    avatarVisible = avatarVisibility != "nobody",
+                    phoneVisible = phoneVisibility != "nobody",
+                    onlineVisibility = onlineVisibility,
+                    lastSeenVisibility = lastSeenVisibility,
+                    avatarVisibility = avatarVisibility,
+                    phoneVisibility = phoneVisibility,
+                    bioVisibility = bioVisibility,
                     autoDownloadMedia = data.optBoolean("auto_download_media", true),
                     saveReceivedMedia = data.optBoolean("save_received_media", false),
                     confirmDeleteChat = data.optBoolean("confirm_delete_chat", true)
@@ -745,10 +811,16 @@ object ApiClient {
         Thread {
             try {
                 val body = JSONObject()
-                    .put("online_visible", settings.onlineVisible)
-                    .put("last_seen_visible", settings.lastSeenVisible)
-                    .put("avatar_visible", settings.avatarVisible)
-                    .put("phone_visible", settings.phoneVisible)
+                    .put("online_visibility", if (settings.onlineVisible && settings.onlineVisibility == "nobody") "everyone" else if (settings.onlineVisible) settings.onlineVisibility else "nobody")
+                    .put("last_seen_visibility", if (settings.lastSeenVisible && settings.lastSeenVisibility == "nobody") "everyone" else if (settings.lastSeenVisible) settings.lastSeenVisibility else "nobody")
+                    .put("avatar_visibility", if (settings.avatarVisible && settings.avatarVisibility == "nobody") "everyone" else if (settings.avatarVisible) settings.avatarVisibility else "nobody")
+                    .put("phone_visibility", if (settings.phoneVisible && settings.phoneVisibility == "nobody") "everyone" else if (settings.phoneVisible) settings.phoneVisibility else "nobody")
+                    .put("bio_visibility", settings.bioVisibility)
+                    // فیلدهای قدیمی برای سازگاری با نسخه‌های قبلی اپ
+                    .put("online_visible", settings.onlineVisibility != "nobody")
+                    .put("last_seen_visible", settings.lastSeenVisibility != "nobody")
+                    .put("avatar_visible", settings.avatarVisibility != "nobody")
+                    .put("phone_visible", settings.phoneVisibility != "nobody")
                     .put("auto_download_media", settings.autoDownloadMedia)
                     .put("save_received_media", settings.saveReceivedMedia)
                     .put("confirm_delete_chat", settings.confirmDeleteChat)
@@ -824,7 +896,9 @@ object ApiClient {
                     displayName = profile.optString("display_name"),
                     phone = nullableString(profile, "phone"),
                     avatarUrl = nullableString(profile, "avatar_url"),
-                    bio = nullableString(profile, "bio")
+                    bio = nullableString(profile, "bio"),
+                    isOnline = if (profile.has("is_online") && !profile.isNull("is_online")) profile.optBoolean("is_online") else null,
+                    lastSeen = nullableString(profile, "last_seen")
                 )
 
                 mainHandler.post {
@@ -1068,7 +1142,9 @@ object ApiClient {
                             id = item.optInt("id"),
                             displayName = item.optString("display_name"),
                             avatarUrl = nullableString(item, "avatar_url"),
-                            role = item.optString("role", "member")
+                            role = item.optString("role", "member"),
+                            isOnline = if (item.has("is_online") && !item.isNull("is_online")) item.optBoolean("is_online") else null,
+                            lastSeen = nullableString(item, "last_seen")
                         )
                     )
                 }
