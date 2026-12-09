@@ -50,12 +50,15 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URL
@@ -82,7 +85,7 @@ private fun createSquareCropIntent(context: Context, source: Uri): Intent {
         File(context.cacheDir, "vyro_crop_${System.currentTimeMillis()}.jpg")
     )
     val options = UCrop.Options().apply {
-        setToolbarTitle("تنظیم عکس پروفایل")
+        setToolbarTitle(localizedText("تنظیم عکس پروفایل"))
         setToolbarColor(android.graphics.Color.rgb(8, 10, 9))
         setStatusBarColor(android.graphics.Color.rgb(8, 10, 9))
         setToolbarWidgetColor(android.graphics.Color.WHITE)
@@ -99,6 +102,131 @@ private fun createSquareCropIntent(context: Context, source: Uri): Intent {
     return UCrop.of(source, destination)
         .withAspectRatio(1f, 1f)
         .withMaxResultSize(1200, 1200)
+        .withOptions(options)
+        .getIntent(context)
+}
+
+/**
+ * تنظیمات گفتگو؛ روی خود دستگاه ذخیره می‌شوند و مستقیم روی رفتار برنامه اثر دارند.
+ */
+private object ChatPrefs {
+    private const val NAME = "vyro_chat_prefs"
+
+    var textScale by mutableStateOf(1f)
+    var enterToSend by mutableStateOf(false)
+    var autoDownloadImages by mutableStateOf(true)
+    var saveImagesToGallery by mutableStateOf(false)
+    var autoScroll by mutableStateOf(true)
+    var confirmDestructive by mutableStateOf(true)
+
+    fun load(context: Context) {
+        val p = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        textScale = p.getFloat("text_scale", 1f)
+        enterToSend = p.getBoolean("enter_to_send", false)
+        autoDownloadImages = p.getBoolean("auto_download_images", true)
+        saveImagesToGallery = p.getBoolean("save_images_to_gallery", false)
+        autoScroll = p.getBoolean("auto_scroll", true)
+        confirmDestructive = p.getBoolean("confirm_destructive", true)
+    }
+
+    fun save(context: Context) {
+        context.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
+            .putFloat("text_scale", textScale)
+            .putBoolean("enter_to_send", enterToSend)
+            .putBoolean("auto_download_images", autoDownloadImages)
+            .putBoolean("save_images_to_gallery", saveImagesToGallery)
+            .putBoolean("auto_scroll", autoScroll)
+            .putBoolean("confirm_destructive", confirmDestructive)
+            .apply()
+    }
+}
+
+private fun chatTextSize(base: Int): Int =
+    (base * ChatPrefs.textScale + 0.5f).toInt()
+
+// ذخیره عکس‌های دریافتی در گالری (اندروید ۱۰ به بالا، بدون نیاز به مجوز)
+private fun saveImageToGallery(context: Context, url: String, bytes: ByteArray) {
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) return
+
+    try {
+        val prefs = context.getSharedPreferences("vyro_chat_prefs", Context.MODE_PRIVATE)
+        val saved = prefs.getStringSet("saved_gallery", emptySet()) ?: emptySet()
+        val key = url.substringBefore('?')
+
+        if (key in saved) return
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+
+        val mime = bounds.outMimeType ?: "image/jpeg"
+        val ext = when (mime) {
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            "image/gif" -> "gif"
+            else -> "jpg"
+        }
+
+        val values = android.content.ContentValues().apply {
+            put(
+                android.provider.MediaStore.Images.Media.DISPLAY_NAME,
+                "VYRO_" + System.currentTimeMillis() + "." + ext
+            )
+            put(android.provider.MediaStore.Images.Media.MIME_TYPE, mime)
+            put(
+                android.provider.MediaStore.Images.Media.RELATIVE_PATH,
+                android.os.Environment.DIRECTORY_PICTURES + "/VYRO"
+            )
+        }
+
+        val uri = context.contentResolver.insert(
+            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            values
+        ) ?: return
+
+        context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+
+        prefs.edit()
+            .putStringSet("saved_gallery", HashSet(saved).apply { add(key) })
+            .apply()
+    } catch (_: Exception) {
+    }
+}
+
+private fun attachmentsDirSize(context: Context): Long {
+    val base = context.getExternalFilesDir(null) ?: context.filesDir
+    val dir = File(base, "attachments")
+    return dir.listFiles()?.sumOf { it.length() } ?: 0L
+}
+
+private fun clearAttachmentsCache(context: Context) {
+    val base = context.getExternalFilesDir(null) ?: context.filesDir
+    File(base, "attachments").listFiles()?.forEach { it.delete() }
+    context.cacheDir.listFiles()
+        ?.filter { it.name.startsWith("vyro_") }
+        ?.forEach { it.delete() }
+    chatImageCache.evictAll()
+}
+
+private fun createFreeCropIntent(context: Context, source: Uri): Intent {
+    val destination = Uri.fromFile(
+        File(context.cacheDir, "vyro_attach_crop_${System.currentTimeMillis()}.jpg")
+    )
+    val options = UCrop.Options().apply {
+        setToolbarTitle(localizedText("برش عکس"))
+        setToolbarColor(android.graphics.Color.rgb(8, 10, 9))
+        setStatusBarColor(android.graphics.Color.rgb(8, 10, 9))
+        setToolbarWidgetColor(android.graphics.Color.WHITE)
+        setActiveControlsWidgetColor(android.graphics.Color.rgb(54, 116, 92))
+        setDimmedLayerColor(android.graphics.Color.BLACK)
+        setShowCropFrame(true)
+        setShowCropGrid(true)
+        setHideBottomControls(false)
+        setFreeStyleCropEnabled(true)
+        setCompressionQuality(92)
+        setCompressionFormat(Bitmap.CompressFormat.JPEG)
+    }
+    return UCrop.of(source, destination)
+        .withMaxResultSize(2400, 2400)
         .withOptions(options)
         .getIntent(context)
 }
@@ -165,7 +293,13 @@ private fun formatPresenceLastSeen(value: String?): String? {
                 }.parse(value)
             }.getOrNull()
         } ?: return value
-        SimpleDateFormat("d MMM، HH:mm", Locale("fa")).apply {
+        (
+            if (activeLanguage == "en") {
+                SimpleDateFormat("MMM d, HH:mm", Locale.ENGLISH)
+            } else {
+                SimpleDateFormat("d MMM، HH:mm", Locale("fa"))
+            }
+        ).apply {
             timeZone = TimeZone.getDefault()
         }.format(parsed)
     } catch (_: Exception) {
@@ -303,9 +437,7 @@ private fun readDeviceContacts(context: Context): List<DeviceContact> {
 
 private var activeLanguage by mutableStateOf("fa")
 
-private fun localizedText(value: String): String {
-    if (activeLanguage != "en") return value
-    val translations = mapOf(
+private val baseTranslations: Map<String, String> = mapOf(
         "گفتگوها" to "Chats", "مخاطبین" to "Contacts", "تنظیمات" to "Settings",
         "حساب کاربری" to "Account", "پروفایل" to "Profile", "پروفایل من" to "My profile",
         "حریم خصوصی و امنیت" to "Privacy & Security", "اعلان‌ها" to "Notifications",
@@ -416,8 +548,281 @@ private fun localizedText(value: String): String {
         "📎 فایل" to "📎 File",
         "گفتگوی خصوصی" to "Private chat",
         "این پیام حذف شده است" to "This message was deleted"
+    
+)
+
+private val extraTranslations: Map<String, String> = mapOf(
+    "تنظیم عکس پروفایل" to "Adjust profile photo",
+    "برش عکس" to "Crop photo",
+    "آخرین بازدید به تازگی" to "Last seen recently",
+    "تصویر" to "Image",
+    "📷 تصویر قابل نمایش نیست" to "📷 Image can’t be displayed",
+    "دانلود عکس" to "Download photo",
+    "برنامه\u200cای برای باز کردن این فایل پیدا نشد" to "No app found to open this file",
+    "دانلود فایل ناموفق بود" to "File download failed",
+    "فایل" to "File",
+    "ارسال عکس" to "Send photo",
+    "ارسال فایل" to "Send file",
+    "برش" to "Crop",
+    "پیش\u200cنمایش" to "Preview",
+    "افزودن کپشن..." to "Add a caption...",
+    "ارسال" to "Send",
+    "خواندن فایل ناموفق بود یا حجم آن بیشتر از ۲۵ مگابایت است" to "Could not read the file, or it is larger than 25 MB",
+    "ارسال فایل ناموفق بود" to "Could not send file",
+    "پاک\u200cکردن تاریخچه ناموفق بود" to "Could not clear history",
+    "خروج از گروه ناموفق بود" to "Could not leave group",
+    "پاک\u200cکردن تاریخچه" to "Clear history",
+    "تاریخچه این گفتگو فقط از حساب تو پاک می\u200cشود." to "This chat history will be cleared from your account only.",
+    "در حال انجام..." to "Working...",
+    "پاک\u200cکردن" to "Clear",
+    "مسدودکردن کاربر" to "Block user",
+    "با مسدودکردن این کاربر، گفتگو را ترک می\u200cکنی و دیگر نمی\u200cتوانی از این مسیر با او ارتباط بگیری." to "If you block this user, you will leave this chat and won’t be able to contact them this way.",
+    "مسدودکردن کاربر ناموفق بود" to "Could not block user",
+    "مسدودکردن" to "Block",
+    "ترک گروه" to "Leave group",
+    "مطمئنی می\u200cخواهی از این گروه خارج شوی؟" to "Are you sure you want to leave this group?",
+    "در حال خروج..." to "Leaving...",
+    "آنلاین" to "Online",
+    "جست\u200cوجو در گفتگو" to "Search in chat",
+    "پاک\u200cکردن تاریخچه برای من" to "Clear history for me",
+    "جست\u200cوجوی متن پیام..." to "Search message text...",
+    "عکس" to "Photo",
+    "همگام\u200cسازی مخاطبین ناموفق بود" to "Could not sync contacts",
+    "پاک\u200cکردن انتخاب" to "Clear selection",
+    "اعضای VYRO" to "VYRO members",
+    "دعوت به VYRO" to "Invite to VYRO",
+    "برنامه پیامک در دسترس نیست." to "No SMS app is available.",
+    "این کاربر را مسدود کرده\u200cای" to "You have blocked this user",
+    "رفع مسدودی ناموفق بود" to "Could not unblock user",
+    "رفع مسدودی" to "Unblock",
+    "مسدود کردن کاربر" to "Block user",
+    "این کاربر دیگه نمی\u200cتونه به تو پیام بده و تو هم نمی\u200cتونی به اون پیام بدی. هر وقت خواستی از همین صفحه رفع مسدودی می\u200cکنی." to "This user won’t be able to message you and you won’t be able to message them. You can unblock them from this page at any time.",
+    "مسدود کردن کاربر ناموفق بود" to "Could not block user",
+    "مسدود کن" to "Block",
+    "دریافت اطلاعات گروه ناموفق بود" to "Could not load group info",
+    "عملیات ناموفق بود" to "Action failed",
+    "اطلاعات گروه" to "Group info",
+    "اطلاعات گروه در دسترس نیست" to "Group info is not available",
+    "توضیحات" to "Description",
+    "ویرایش اطلاعات" to "Edit info",
+    "افزودن عضو" to "Add member",
+    "اعضا" to "Members",
+    " (شما)" to " (You)",
+    "مدیر" to "Admin",
+    "خروج از گروه" to "Leave group",
+    "حذف گروه" to "Delete group",
+    "ویرایش اطلاعات گروه" to "Edit group info",
+    "توضیحات (اختیاری)" to "Description (optional)",
+    "شماره موبایل کاربر" to "User’s mobile number",
+    "کاربری با این شماره پیدا نشد" to "No user found with this number",
+    "جستجوی کاربر ناموفق بود" to "User search failed",
+    "افزودن" to "Add",
+    "ارتقا به مدیر" to "Promote to admin",
+    "عزل از مدیری" to "Remove as admin",
+    "حذف از گروه" to "Remove from group",
+    "مطمئنی می\u200cخوای از این گروه خارج بشی؟" to "Are you sure you want to leave this group?",
+    "خروج" to "Leave",
+    "گروه برای همه\u200cی اعضا حذف می\u200cشه و برنمی\u200cگرده. مطمئنی؟" to "The group will be deleted for all members and can’t be restored. Are you sure?",
+    "نمایش" to "Display",
+    "اندازه متن پیام\u200cها" to "Message text size",
+    "کوچک" to "Small",
+    "متوسط" to "Medium",
+    "بزرگ" to "Large",
+    "خیلی بزرگ" to "Extra large",
+    "این یک پیام نمونه است." to "This is a sample message.",
+    "ارسال پیام" to "Sending",
+    "ارسال با دکمه Enter" to "Send with Enter key",
+    "دکمه Enter کیبورد پیام را می\u200cفرستد." to "The keyboard’s Enter key sends the message.",
+    "اسکرول خودکار به آخرین پیام" to "Auto-scroll to latest message",
+    "با رسیدن پیام جدید، گفتگو به پایین می\u200cرود." to "The chat scrolls down when a new message arrives.",
+    "رسانه" to "Media",
+    "دانلود خودکار عکس\u200cها" to "Auto-download photos",
+    "اگر خاموش باشد، عکس\u200cهای دریافتی با لمس دانلود می\u200cشوند." to "When off, received photos are downloaded when you tap them.",
+    "ذخیره عکس\u200cهای دریافتی در گالری" to "Save received photos to gallery",
+    "عکس\u200cها در پوشه VYRO ذخیره می\u200cشوند (اندروید ۱۰ به بالا)." to "Photos are saved to the VYRO folder (Android 10 and above).",
+    "امنیت" to "Security",
+    "تأیید پیش از حذف" to "Confirm before deleting",
+    "قبل از حذف پیام، پاک\u200cکردن تاریخچه و ترک گروه تأیید گرفته می\u200cشود." to "Ask for confirmation before deleting a message, clearing history or leaving a group.",
+    "حافظه" to "Storage",
+    "فایل\u200cهای دانلودشده" to "Downloaded files",
+    "پاک\u200cسازی" to "Clean up",
+    "هیچ\u200cکس" to "Nobody",
+    "همه" to "Everyone",
+    "ذخیره آنلاین انجام نشد؛ تغییرات روی این دستگاه باقی ماند." to "Could not save online; changes were kept on this device.",
+    "دریافت تنظیمات از سرور ناموفق بود." to "Could not load settings from the server.",
+    "در حال دریافت تنظیمات..." to "Loading settings...",
+    "مشخص کن چه کسانی به اطلاعات پروفایلت دسترسی داشته باشند." to "Choose who can see your profile information.",
+    "نمایش آنلاین بودن" to "Show online status",
+    "نمایش آخرین بازدید" to "Show last seen",
+    "نمایش تصویر پروفایل" to "Show profile photo",
+    "نمایش شماره موبایل" to "Show mobile number",
+    "نمایش درباره من" to "Show about me",
+    "دانلود خودکار رسانه\u200cها" to "Auto-download media",
+    "ذخیره رسانه\u200cهای دریافتی" to "Save received media",
+    "تأیید پیش از حذف گفتگو" to "Confirm before deleting chats",
+    "شماره تلفن حساب" to "Account phone number",
+    "شماره ثبت\u200cشده حساب" to "Registered account number",
+    "شماره تلفن و رمز عبور را وارد کن" to "Enter your phone number and password",
+    "ورود ناموفق بود" to "Login failed",
+    "تمام فیلدها را تکمیل کن" to "Fill in all fields",
+    "رمز عبور باید حداقل ۸ کاراکتر باشد" to "Password must be at least 8 characters",
+    "حساب ساخته شد؛ لطفاً دوباره وارد شو" to "Account created; please log in again",
+    "ثبت\u200cنام ناموفق بود" to "Sign-up failed",
+    "ساخت حساب کاربری" to "Create account",
+    "ورود به حساب کاربری" to "Log in to your account",
+    "به دنیای VYRO خوش اومدی" to "Welcome to VYRO",
+    "برای ادامه وارد حساب خودت شو" to "Log in to continue",
+    "شماره تلفن همراه" to "Mobile number",
+    "رمز عبور" to "Password",
+    "ساخت حساب و ورود" to "Create account & log in",
+    "ورود" to "Log in",
+    "قبلاً حساب ساختی؟ " to "Already have an account? ",
+    "حساب کاربری نداری؟ " to "Don’t have an account? ",
+    "وارد شو" to "Log in",
+    "ثبت\u200cنام کن" to "Sign up",
+    "خطا در ارتباط با سرور" to "Server connection error",
+    "درخواست ناموفق بود" to "Request failed",
+    "اطلاعات ورود از سرور دریافت نشد" to "Login data was not received from the server",
+    "اطلاعات کاربر موجود نیست" to "User data is not available",
+    "متن پیام نمی\u200cتواند خالی باشد" to "Message text can’t be empty",
+    "شناسه گفتگو معتبر نیست" to "Invalid chat ID",
+    "فایل خالی است" to "The file is empty",
+    "حجم فایل نباید بیشتر از ۲۵ مگابایت باشد" to "File size must not exceed 25 MB",
+    "شناسه کاربر معتبر نیست" to "Invalid user ID",
+    "شناسه مخاطب معتبر نیست" to "Invalid contact ID",
+    "شناسه گفتگو از سرور دریافت نشد" to "Chat ID was not received from the server",
+    "برای ساخت گفتگو باید شناسه عددی مخاطب ارسال شود" to "A numeric contact ID is required to create a chat",
+    "نام گروه و حداقل یک عضو معتبر لازم است" to "A group name and at least one valid member are required",
+    "شناسه گروه از سرور دریافت نشد" to "Group ID was not received from the server",
+    "اعضای گروه باید با شناسه عددی ارسال شوند" to "Group members must be sent as numeric IDs",
+    "پروفایل باید با شناسه عددی کاربر دریافت شود" to "A profile must be requested by numeric user ID",
+    "شناسه گروه معتبر نیست" to "Invalid group ID",
+    "فایل تصویر خالی است" to "The image file is empty",
+    "خطا در آپلود عکس" to "Photo upload error",
+    "روش درخواست پشتیبانی نمی\u200cشود." to "Request method is not supported.",
+    "اطلاعات ارسالی معتبر نیست." to "The submitted data is not valid.",
+    "تمام فیلدها را تکمیل کنید." to "Please fill in all fields.",
+    "شماره موبایل نامعتبر است." to "Invalid mobile number.",
+    "نام نمایشی باید بین ۲ تا ۱۰۰ نویسه باشد." to "Display name must be 2 to 100 characters.",
+    "رمز عبور باید حداقل ۸ کاراکتر باشد." to "Password must be at least 8 characters.",
+    "این شماره قبلاً ثبت\u200cنام کرده است." to "This number is already registered.",
+    "حساب کاربری با موفقیت ساخته شد." to "Account created successfully.",
+    "خطا در ارتباط با پایگاه داده." to "Database connection error.",
+    "خطای غیرمنتظره\u200cای رخ داد؛ دوباره تلاش کنید." to "An unexpected error occurred; please try again.",
+    "به\u200cروزرسانی وضعیت کاربر ناموفق بود." to "Could not update user status.",
+    "درخواست نامعتبر است." to "Invalid request.",
+    "کاربر انتخاب\u200cشده معتبر نیست." to "The selected user is not valid.",
+    "کاربر پیدا نشد." to "User not found.",
+    "عملیات معتبر نیست." to "Invalid action.",
+    "تنظیمات مسدودسازی ذخیره شد." to "Block settings saved.",
+    "امکان ایجاد گفتگو با این کاربر وجود ندارد." to "It is not possible to start a chat with this user.",
+    "شناسه گفتگو معتبر نیست." to "Invalid chat ID.",
+    "شما عضو این گفتگو نیستید." to "You are not a member of this chat.",
+    "گفتگو خوانده شد." to "Chat marked as read.",
+    "ثبت وضعیت خواندن ناموفق بود." to "Could not mark as read.",
+    "روش درخواست نامعتبر است." to "Invalid request method.",
+    "شناسه گروه معتبر نیست." to "Invalid group ID.",
+    "گروه پیدا نشد." to "Group not found.",
+    "دریافت اطلاعات گروه ناموفق بود." to "Could not load group info.",
+    "گروه پیدا نشد یا عضو آن نیستید." to "Group not found, or you are not a member.",
+    "اجازه تغییر اطلاعات گروه را ندارید." to "You don’t have permission to change group info.",
+    "نام یا توضیحات گروه معتبر نیست." to "The group name or description is not valid.",
+    "اجازه افزودن عضو ندارید." to "You don’t have permission to add members.",
+    "فهرست اعضا معتبر نیست." to "The member list is not valid.",
+    "عضو معتبری انتخاب نشده است." to "No valid member was selected.",
+    "یکی از کاربران پیدا نشد." to "One of the users was not found.",
+    "اجازه حذف عضو ندارید." to "You don’t have permission to remove members.",
+    "عضو پیدا نشد." to "Member not found.",
+    "مالک گروه قابل حذف نیست." to "The group owner can’t be removed.",
+    "فقط مالک می\u200cتواند مدیر را حذف کند." to "Only the owner can remove an admin.",
+    "برای خروج از گروه از گزینه خروج استفاده کنید." to "Use the leave option to leave the group.",
+    "فقط مالک گروه می\u200cتواند مدیر تعیین کند." to "Only the group owner can appoint admins.",
+    "عضو عادی موردنظر پیدا نشد." to "The regular member was not found.",
+    "فقط مالک گروه می\u200cتواند مدیر را عزل کند." to "Only the group owner can remove admins.",
+    "مدیر موردنظر پیدا نشد." to "The admin was not found.",
+    "فقط مالک می\u200cتواند گروه را حذف کند." to "Only the owner can delete the group.",
+    "عملیات گروه معتبر نیست." to "Invalid group action.",
+    "عملیات گروه با موفقیت انجام شد." to "Group action completed successfully.",
+    "شماره موبایل و رمز عبور را وارد کنید." to "Enter your mobile number and password.",
+    "شماره موبایل یا رمز عبور اشتباه است." to "Incorrect mobile number or password.",
+    "ورود با موفقیت انجام شد." to "Logged in successfully.",
+    "امکان ارسال پیام در این گفتگو وجود ندارد." to "You can’t send messages in this chat.",
+    "سابقه گفتگو فقط برای حساب شما پاک شد." to "Chat history was cleared for your account only.",
+    "پاک\u200cسازی سابقه گفتگو ناموفق بود." to "Could not clear chat history.",
+    "حساب کاربری پیدا نشد." to "Account not found.",
+    "مقدار یکی از تنظیمات حریم خصوصی معتبر نیست." to "One of the privacy settings has an invalid value.",
+    "تنظیمات ذخیره شد." to "Settings saved.",
+    "خطای سرور هنگام ذخیره تنظیمات." to "Server error while saving settings.",
+    "حجم فایل باید کمتر از ۲۵ مگابایت باشد." to "File size must be under 25 MB.",
+    "حجم فایل بیشتر از حد مجاز است." to "The file is larger than the allowed limit.",
+    "گفتگو" to "Chat"
+)
+
+// متن‌هایی که عدد داخلشان است (مثلاً تعداد اعضا)
+private fun localizeDynamic(value: String): String {
+    Regex("^(\\d+) عضو$").matchEntire(value)?.let {
+        val n = it.groupValues[1]
+        return if (n == "1") "1 member" else "$n members"
+    }
+
+    Regex("^(\\d+) عضو انتخاب\u200cشده$").matchEntire(value)?.let {
+        return it.groupValues[1] + " selected"
+    }
+
+    Regex("^پاسخ نامعتبر از سرور \\((\\d+)\\)$").matchEntire(value)?.let {
+        return "Invalid server response (" + it.groupValues[1] + ")"
+    }
+
+    return value
+}
+
+internal fun localizedText(value: String): String {
+    if (activeLanguage != "en") return value
+
+    extraTranslations[value]?.let { return it }
+    baseTranslations[value]?.let { return it }
+
+    return localizeDynamic(value)
+}
+
+// همه Text(...) های این فایل از این تابع رد می‌شوند تا متن‌ها به زبان انتخابی نمایش داده شوند
+@Composable
+private fun Text(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    fontSize: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified,
+    fontStyle: androidx.compose.ui.text.font.FontStyle? = null,
+    fontWeight: androidx.compose.ui.text.font.FontWeight? = null,
+    fontFamily: androidx.compose.ui.text.font.FontFamily? = null,
+    letterSpacing: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified,
+    textDecoration: androidx.compose.ui.text.style.TextDecoration? = null,
+    textAlign: androidx.compose.ui.text.style.TextAlign? = null,
+    lineHeight: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified,
+    overflow: androidx.compose.ui.text.style.TextOverflow = androidx.compose.ui.text.style.TextOverflow.Clip,
+    softWrap: Boolean = true,
+    maxLines: Int = Int.MAX_VALUE,
+    minLines: Int = 1,
+    style: androidx.compose.ui.text.TextStyle = androidx.compose.material3.LocalTextStyle.current
+) {
+    androidx.compose.material3.Text(
+        text = localizedText(text),
+        modifier = modifier,
+        color = color,
+        fontSize = fontSize,
+        fontStyle = fontStyle,
+        fontWeight = fontWeight,
+        fontFamily = fontFamily,
+        letterSpacing = letterSpacing,
+        textDecoration = textDecoration,
+        textAlign = textAlign,
+        lineHeight = lineHeight,
+        overflow = overflow,
+        softWrap = softWrap,
+        maxLines = maxLines,
+        minLines = minLines,
+        style = style
     )
-    return translations[value] ?: value
 }
 
 /**
@@ -500,6 +905,8 @@ fun VYROApp() {
             Context.MODE_PRIVATE
         )
     }
+
+    remember { ChatPrefs.load(context) }
 
     var language by remember {
         mutableStateOf(prefs.getString("language", "fa") ?: "fa")
@@ -1102,18 +1509,21 @@ private fun ChatListItem(
     chat: ApiClient.ChatInfo,
     onClick: () -> Unit
 ) {
+    val lastIsAttachment =
+        chat.lastMessageType == "image" || chat.lastMessageType == "file"
+
     val lastMessage = when {
         chat.lastMessageDeleted ->
-            "این پیام حذف شده است"
-
-        chat.lastMessage.isNullOrBlank() ->
-            "هنوز پیامی ارسال نشده"
+            localizedText("این پیام حذف شده است")
 
         chat.lastMessageType == "image" ->
-            "📷 تصویر"
+            localizedText("📷 تصویر")
 
         chat.lastMessageType == "file" ->
-            "📎 فایل"
+            localizedText("📎 فایل")
+
+        chat.lastMessage.isNullOrBlank() ->
+            localizedText("هنوز پیامی ارسال نشده")
 
         else ->
             chat.lastMessage!!
@@ -1128,7 +1538,7 @@ private fun ChatListItem(
     val preview = if (
         chat.type == "group" &&
         !chat.lastSenderName.isNullOrBlank() &&
-        !chat.lastMessage.isNullOrBlank() &&
+        (!chat.lastMessage.isNullOrBlank() || lastIsAttachment) &&
         !chat.lastMessageDeleted
     ) {
         "${LocalContactNames.resolve(chat.lastSenderId, chat.lastSenderName)}: $lastMessage"
@@ -1194,13 +1604,13 @@ private fun ChatListItem(
             ) {
                 VText(
                     chatDisplayName.ifBlank {
-                        "گفتگوی خصوصی"
+                        localizedText("گفتگوی خصوصی")
                     },
                     14,
                     modifier = Modifier.weight(1f, fill = false),
                     bold = true,
-                    maxLines = 1
-                )
+                    maxLines = 1, translate = false
+)
 
                 if (chat.type == "group") {
                     Box(
@@ -1228,8 +1638,8 @@ private fun ChatListItem(
                 preview,
                 11,
                 color = Muted,
-                maxLines = 1
-            )
+                maxLines = 1, translate = false
+)
         }
 
         Spacer(Modifier.width(8.dp))
@@ -1529,6 +1939,29 @@ private fun readPickedFile(context: Context, uri: Uri): PickedFile? {
     }
 }
 
+// نام اصلی فایل از پارامتر name داخل file_url خوانده می‌شود (پیام‌های جدید)
+// پیام‌های قدیمی‌تر نام فایل را داخل content ذخیره کرده بودند
+private fun attachmentDisplayName(message: ApiClient.ChatMessage): String {
+    val fromUrl = try {
+        Uri.parse(message.fileUrl ?: "").getQueryParameter("name")
+    } catch (_: Exception) {
+        null
+    }
+
+    return if (!fromUrl.isNullOrBlank()) fromUrl else message.content
+}
+
+// کپشن فقط برای پیام‌های جدید (که name در file_url دارند) نمایش داده می‌شود
+private fun attachmentCaption(message: ApiClient.ChatMessage): String {
+    val hasName = try {
+        !Uri.parse(message.fileUrl ?: "").getQueryParameter("name").isNullOrBlank()
+    } catch (_: Exception) {
+        false
+    }
+
+    return if (hasName) message.content.trim() else ""
+}
+
 // کش حافظه‌ای کوچک تا با اسکرول، عکس‌ها دوباره دانلود نشوند
 private val chatImageCache = android.util.LruCache<String, Bitmap>(24)
 
@@ -1547,12 +1980,21 @@ private fun resolveAttachmentUrl(fileUrl: String?): String? {
 
 // نمایش تصویر داخل پیام؛ با لمس، تمام‌صفحه باز می‌شود
 @Composable
-private fun ChatImage(url: String) {
+private fun ChatImage(url: String, fromMe: Boolean) {
     var bitmap by remember(url) { mutableStateOf<Bitmap?>(null) }
     var failed by remember(url) { mutableStateOf(false) }
     var showFull by remember { mutableStateOf(false) }
+    var manualLoad by remember(url) { mutableStateOf(false) }
+    val context = LocalContext.current
 
-    LaunchedEffect(url) {
+    val allowLoad = fromMe ||
+        ChatPrefs.autoDownloadImages ||
+        manualLoad ||
+        chatImageCache.get(url) != null
+
+    LaunchedEffect(url, allowLoad) {
+        if (!allowLoad) return@LaunchedEffect
+
         bitmap = null
         failed = false
 
@@ -1569,6 +2011,10 @@ private fun ChatImage(url: String) {
                 connection.readTimeout = 30000
 
                 val bytes = connection.getInputStream().use { it.readBytes() }
+
+                if (!fromMe && ChatPrefs.saveImagesToGallery) {
+                    saveImageToGallery(context, url, bytes)
+                }
 
                 val bounds = BitmapFactory.Options().apply {
                     inJustDecodeBounds = true
@@ -1615,6 +2061,20 @@ private fun ChatImage(url: String) {
 
         failed -> VText("📷 تصویر قابل نمایش نیست", 12, color = Muted)
 
+        !allowLoad -> Column(
+            Modifier
+                .size(width = 200.dp, height = 140.dp)
+                .background(Color.Black.copy(alpha = .2f), RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { manualLoad = true },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            FileCircleIcon(state = 0, progress = 0f, size = 44.dp)
+            Spacer(Modifier.height(8.dp))
+            VText("دانلود عکس", 11, color = Muted)
+        }
+
         else -> Box(
             Modifier
                 .size(width = 200.dp, height = 140.dp)
@@ -1649,38 +2109,539 @@ private fun ChatImage(url: String) {
     }
 }
 
-// ردیف فایل داخل پیام؛ با لمس در برنامه یا مرورگر مناسب باز می‌شود
+private val fileSizeCache = mutableMapOf<String, Long>()
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes < 0) return ""
+
+    val kb = bytes / 1024.0
+
+    return when {
+        bytes < 1024 -> "$bytes B"
+        kb < 1024 -> String.format(java.util.Locale.US, "%.1f KB", kb)
+        else -> String.format(java.util.Locale.US, "%.1f MB", kb / 1024.0)
+    }
+}
+
+private fun attachmentLocalFile(
+    context: Context,
+    messageId: Int,
+    name: String
+): File {
+    val base = context.getExternalFilesDir(null) ?: context.filesDir
+    val dir = File(base, "attachments")
+    dir.mkdirs()
+
+    val safe = name
+        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        .ifBlank { "file" }
+
+    return File(dir, "${messageId}_$safe")
+}
+
+private fun openLocalFile(context: Context, file: File) {
+    try {
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            context,
+            context.packageName + ".fileprovider",
+            file
+        )
+
+        val ext = file.extension.lowercase()
+        val mime = android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(ext) ?: "*/*"
+
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        Toast.makeText(
+            context,
+            localizedText("برنامه‌ای برای باز کردن این فایل پیدا نشد"),
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+}
+
+private fun decodeSampledBitmap(bytes: ByteArray, maxSide: Int): Bitmap? {
+    return try {
+        val bounds = BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+
+        var sample = 1
+        while (
+            bounds.outWidth / sample > maxSide ||
+            bounds.outHeight / sample > maxSide
+        ) {
+            sample *= 2
+        }
+
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+        }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+// آیکن دایره‌ای فایل: 0 = دانلود نشده، 1 = در حال دانلود، 2 = دانلود شده
 @Composable
-private fun ChatFileRow(name: String, url: String) {
+private fun FileCircleIcon(
+    state: Int,
+    progress: Float,
+    size: Dp = 46.dp
+) {
+    Box(
+        Modifier
+            .size(size)
+            .background(Color(0xFF3FA37A), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.size(size)) {
+            val w = this.size.width
+            val h = this.size.height
+            val stroke = w * 0.065f
+            val white = Color.White
+
+            when (state) {
+                0 -> {
+                    drawLine(
+                        white,
+                        androidx.compose.ui.geometry.Offset(w * .5f, h * .27f),
+                        androidx.compose.ui.geometry.Offset(w * .5f, h * .70f),
+                        strokeWidth = stroke,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    )
+                    drawLine(
+                        white,
+                        androidx.compose.ui.geometry.Offset(w * .29f, h * .50f),
+                        androidx.compose.ui.geometry.Offset(w * .5f, h * .71f),
+                        strokeWidth = stroke,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    )
+                    drawLine(
+                        white,
+                        androidx.compose.ui.geometry.Offset(w * .71f, h * .50f),
+                        androidx.compose.ui.geometry.Offset(w * .5f, h * .71f),
+                        strokeWidth = stroke,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    )
+                }
+
+                1 -> {
+                    drawLine(
+                        white,
+                        androidx.compose.ui.geometry.Offset(w * .36f, h * .36f),
+                        androidx.compose.ui.geometry.Offset(w * .64f, h * .64f),
+                        strokeWidth = stroke,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    )
+                    drawLine(
+                        white,
+                        androidx.compose.ui.geometry.Offset(w * .64f, h * .36f),
+                        androidx.compose.ui.geometry.Offset(w * .36f, h * .64f),
+                        strokeWidth = stroke,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    )
+
+                    val inset = stroke
+                    drawArc(
+                        color = white,
+                        startAngle = -90f,
+                        sweepAngle = 360f * progress.coerceIn(0.03f, 1f),
+                        useCenter = false,
+                        topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
+                        size = androidx.compose.ui.geometry.Size(
+                            w - inset * 2,
+                            h - inset * 2
+                        ),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            width = stroke * 0.8f,
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round
+                        )
+                    )
+                }
+
+                else -> {
+                    val page = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(w * .31f, h * .22f)
+                        lineTo(w * .57f, h * .22f)
+                        lineTo(w * .72f, h * .37f)
+                        lineTo(w * .72f, h * .78f)
+                        lineTo(w * .31f, h * .78f)
+                        close()
+                    }
+                    drawPath(page, white)
+
+                    val fold = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(w * .57f, h * .22f)
+                        lineTo(w * .57f, h * .37f)
+                        lineTo(w * .72f, h * .37f)
+                        close()
+                    }
+                    drawPath(fold, Color(0xFF3FA37A).copy(alpha = .45f))
+                }
+            }
+        }
+    }
+}
+
+// ردیف فایل داخل پیام (مثل تلگرام): دانلود، درصد پیشرفت، باز کردن
+@Composable
+private fun ChatFileRow(messageId: Int, name: String, url: String) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val localFile = remember(messageId, name) {
+        attachmentLocalFile(context, messageId, name)
+    }
+
+    var downloaded by remember(localFile) {
+        mutableStateOf(localFile.exists())
+    }
+    var downloading by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf(0f) }
+    var doneBytes by remember { mutableStateOf(0L) }
+    var totalBytes by remember(url) { mutableStateOf(-1L) }
+    var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    LaunchedEffect(url, downloaded) {
+        if (downloaded) {
+            totalBytes = localFile.length()
+            return@LaunchedEffect
+        }
+
+        val cached = fileSizeCache[url]
+        if (cached != null) {
+            totalBytes = cached
+            return@LaunchedEffect
+        }
+
+        val size = withContext(Dispatchers.IO) {
+            try {
+                val c = URL(url).openConnection() as java.net.HttpURLConnection
+                c.requestMethod = "HEAD"
+                c.connectTimeout = 10000
+                c.readTimeout = 10000
+                val length = c.contentLengthLong
+                c.disconnect()
+                length
+            } catch (_: Exception) {
+                -1L
+            }
+        }
+
+        if (size >= 0) fileSizeCache[url] = size
+        totalBytes = size
+    }
+
+    fun startDownload() {
+        downloading = true
+        progress = 0f
+        doneBytes = 0L
+
+        job = scope.launch {
+            val part = File(localFile.parentFile, localFile.name + ".part")
+
+            try {
+                withContext(Dispatchers.IO) {
+                    val c = URL(url).openConnection() as java.net.HttpURLConnection
+                    c.connectTimeout = 15000
+                    c.readTimeout = 30000
+
+                    val total = if (c.contentLengthLong > 0) {
+                        c.contentLengthLong
+                    } else {
+                        totalBytes
+                    }
+
+                    c.inputStream.use { input ->
+                        part.outputStream().use { output ->
+                            val buffer = ByteArray(32 * 1024)
+                            var read = 0L
+                            var lastUpdate = 0L
+
+                            while (true) {
+                                ensureActive()
+
+                                val count = input.read(buffer)
+                                if (count < 0) break
+
+                                output.write(buffer, 0, count)
+                                read += count
+
+                                val now = System.currentTimeMillis()
+                                if (now - lastUpdate > 100) {
+                                    lastUpdate = now
+                                    doneBytes = read
+                                    if (total > 0) {
+                                        progress = read.toFloat() / total
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    c.disconnect()
+
+                    if (localFile.exists()) localFile.delete()
+                    if (!part.renameTo(localFile)) {
+                        throw Exception("rename failed")
+                    }
+                }
+
+                downloaded = true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Toast.makeText(
+                    context,
+                    localizedText("دانلود فایل ناموفق بود"),
+                    Toast.LENGTH_SHORT
+                ).show()
+            } finally {
+                downloading = false
+                if (!downloaded) part.delete()
+            }
+        }
+    }
+
+    val extension = name.substringAfterLast('.', "").uppercase()
+
+    val subtitle = when {
+        downloading && totalBytes > 0 ->
+            formatFileSize(doneBytes) + " / " + formatFileSize(totalBytes)
+
+        downloading -> formatFileSize(doneBytes)
+
+        else -> listOf(formatFileSize(totalBytes), extension)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+    }
 
     Row(
         Modifier
             .clip(RoundedCornerShape(12.dp))
             .clickable {
-                try {
-                    context.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                    )
-                } catch (_: Exception) {
-                    Toast.makeText(
-                        context,
-                        "برنامه‌ای برای باز کردن این فایل پیدا نشد",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                when {
+                    downloading -> job?.cancel()
+                    downloaded && localFile.exists() ->
+                        openLocalFile(context, localFile)
+
+                    else -> {
+                        downloaded = false
+                        startDownload()
+                    }
                 }
             }
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        VText("📎", 20)
-        Spacer(Modifier.width(8.dp))
-        VText(
-            name.ifBlank { "فایل" },
-            13,
-            modifier = Modifier.widthIn(max = 200.dp),
-            maxLines = 2
+        FileCircleIcon(
+            state = when {
+                downloading -> 1
+                downloaded -> 2
+                else -> 0
+            },
+            progress = progress
         )
+
+        Spacer(Modifier.width(10.dp))
+
+        Column(Modifier.widthIn(max = 190.dp)) {
+            VText(
+                name.ifBlank { localizedText("فایل") },
+                14,
+                bold = true,
+                maxLines = 2, translate = false
+)
+
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                VText(subtitle, 11, color = Muted)
+            }
+        }
+    }
+}
+
+// صفحه تأیید قبل از ارسال عکس یا فایل
+@Composable
+private fun AttachmentPreviewDialog(
+    file: PickedFile,
+    caption: String,
+    onCaptionChange: (String) -> Unit,
+    sending: Boolean,
+    errorText: String,
+    onCrop: (() -> Unit)?,
+    onCancel: () -> Unit,
+    onSend: () -> Unit
+) {
+    val isImage = file.mime.startsWith("image/")
+
+    val bitmap = remember(file) {
+        if (isImage) decodeSampledBitmap(file.bytes, 1600) else null
+    }
+
+    Dialog(
+        onDismissRequest = { if (!sending) onCancel() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !sending,
+            dismissOnClickOutside = false
+        )
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xFF0B1511))
+                .padding(16.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                VText(
+                    if (bitmap != null) "ارسال عکس" else "ارسال فایل",
+                    17,
+                    Modifier.weight(1f),
+                    bold = true
+                )
+
+                if (onCrop != null && !sending) {
+                    TextButton(onClick = onCrop) {
+                        Text(
+                            localizedText("برش"),
+                            color = Accent,
+                            fontSize = 15.sp
+                        )
+                    }
+                }
+            }
+
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "پیش‌نمایش",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        FileCircleIcon(
+                            state = 2,
+                            progress = 0f,
+                            size = 96.dp
+                        )
+
+                        Spacer(Modifier.height(16.dp))
+
+                        VText(
+                            file.name,
+                            15,
+                            bold = true,
+                            maxLines = 3, translate = false
+)
+
+                        Spacer(Modifier.height(4.dp))
+
+                        VText(
+                            listOf(
+                                formatFileSize(file.bytes.size.toLong()),
+                                file.name.substringAfterLast('.', "").uppercase()
+                            ).filter { it.isNotBlank() }.joinToString(" "),
+                            12,
+                            color = Muted
+                        )
+                    }
+                }
+            }
+
+            BasicTextField(
+                value = caption,
+                onValueChange = onCaptionChange,
+                enabled = !sending,
+                maxLines = 4,
+                cursorBrush = SolidColor(Color.White),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceLight, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                textStyle = TextStyle(
+                    textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                    color = Color.White,
+                    fontSize = 14.sp
+                ),
+                decorationBox = { inner ->
+                    Box {
+                        if (caption.isEmpty()) {
+                            Text(
+                                localizedText("افزودن کپشن..."),
+                                color = Muted,
+                                fontSize = 14.sp
+                            )
+                        }
+                        inner()
+                    }
+                }
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            if (errorText.isNotBlank()) {
+                VText(errorText, 12, color = Color(0xFFFF8A80))
+                Spacer(Modifier.height(8.dp))
+            }
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onCancel,
+                    enabled = !sending,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    VText("انصراف", 14)
+                }
+
+                Button(
+                    onClick = onSend,
+                    enabled = !sending,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Accent,
+                        disabledContainerColor = Accent.copy(alpha = .5f)
+                    )
+                ) {
+                    if (sending) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        VText("ارسال", 14)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1824,10 +2785,10 @@ private fun ChatScreen(
 
     var showAttachMenu by remember { mutableStateOf(false) }
 
-    fun sendPickedFile(uri: Uri) {
-        if (sending) return
+    var pendingFile by remember { mutableStateOf<PickedFile?>(null) }
+    var pendingCaption by remember { mutableStateOf("") }
 
-        sending = true
+    fun preparePickedFile(uri: Uri) {
         error = ""
 
         scope.launch {
@@ -1836,28 +2797,39 @@ private fun ChatScreen(
             }
 
             if (picked == null) {
-                sending = false
                 error = "خواندن فایل ناموفق بود یا حجم آن بیشتر از ۲۵ مگابایت است"
-                return@launch
+            } else {
+                pendingFile = picked
+            }
+        }
+    }
+
+    fun sendPendingFile() {
+        val picked = pendingFile ?: return
+        if (sending) return
+
+        sending = true
+        error = ""
+
+        ApiClient.sendAttachment(
+            token,
+            chat.id,
+            picked.name,
+            picked.mime,
+            picked.bytes,
+            pendingCaption.trim()
+        ) { result ->
+            sending = false
+
+            result.onSuccess {
+                pendingFile = null
+                pendingCaption = ""
+                loadMessages()
+                onRefreshChats()
             }
 
-            ApiClient.sendAttachment(
-                token,
-                chat.id,
-                picked.name,
-                picked.mime,
-                picked.bytes
-            ) { result ->
-                sending = false
-
-                result.onSuccess {
-                    loadMessages()
-                    onRefreshChats()
-                }
-
-                result.onFailure {
-                    error = it.message ?: "ارسال فایل ناموفق بود"
-                }
+            result.onFailure {
+                error = it.message ?: "ارسال فایل ناموفق بود"
             }
         }
     }
@@ -1865,13 +2837,82 @@ private fun ChatScreen(
     val chatImagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        if (uri != null) sendPickedFile(uri)
+        if (uri != null) preparePickedFile(uri)
     }
 
     val chatFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        if (uri != null) sendPickedFile(uri)
+        if (uri != null) preparePickedFile(uri)
+    }
+
+    val chatCropLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { cropResult ->
+        val out = if (cropResult.resultCode == Activity.RESULT_OK) {
+            cropResult.data?.let(UCrop::getOutput)
+        } else null
+
+        val current = pendingFile
+
+        if (out != null && current != null) {
+            scope.launch {
+                val cropped = withContext(Dispatchers.IO) {
+                    readPickedFile(context, out)
+                }
+
+                if (cropped != null) {
+                    val base = current.name.substringBeforeLast('.', current.name)
+                    pendingFile = PickedFile(
+                        "$base.jpg",
+                        "image/jpeg",
+                        cropped.bytes
+                    )
+                }
+            }
+        }
+    }
+
+    fun startCrop() {
+        val current = pendingFile ?: return
+
+        scope.launch {
+            val source = withContext(Dispatchers.IO) {
+                try {
+                    val temp = File(
+                        context.cacheDir,
+                        "vyro_attach_src_${System.currentTimeMillis()}.img"
+                    )
+                    temp.writeBytes(current.bytes)
+                    Uri.fromFile(temp)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+
+            if (source != null) {
+                chatCropLauncher.launch(createFreeCropIntent(context, source))
+            }
+        }
+    }
+
+    pendingFile?.let { picked ->
+        AttachmentPreviewDialog(
+            file = picked,
+            caption = pendingCaption,
+            onCaptionChange = { pendingCaption = it.take(1000) },
+            sending = sending,
+            errorText = error,
+            onCrop = if (picked.mime.startsWith("image/")) {
+                { startCrop() }
+            } else null,
+            onCancel = {
+                pendingFile = null
+                pendingCaption = ""
+                error = ""
+            },
+            onSend = { sendPendingFile() }
+        )
     }
 
     LaunchedEffect(chat.id) {
@@ -1885,9 +2926,109 @@ private fun ChatScreen(
         }
     }
 
+    var lastScrolledCount by remember(chat.id) { mutableStateOf(0) }
+
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+            if (ChatPrefs.autoScroll || lastScrolledCount == 0) {
+                listState.animateScrollToItem(messages.lastIndex)
+            }
+        }
+        lastScrolledCount = messages.size
+    }
+
+    fun doDeleteSelected() {
+        val message = selectedMessage ?: return
+
+        actionLoading = true
+
+        ApiClient.deleteMessage(
+            token,
+            message.id,
+            deleteForEveryone
+        ) { result ->
+            actionLoading = false
+
+            result.onSuccess {
+                showDeleteDialog = false
+                selectedMessage = null
+                loadMessages()
+                onRefreshChats()
+            }
+
+            result.onFailure {
+                error = it.message
+                    ?: "حذف پیام ناموفق بود"
+            }
+        }
+    }
+
+    fun requestDelete() {
+        if (ChatPrefs.confirmDestructive) {
+            showDeleteDialog = true
+        } else {
+            doDeleteSelected()
+        }
+    }
+
+    fun doClearHistory() {
+        menuBusy = true
+
+        ApiClient.clearChatHistory(token, chat.id) { result ->
+            menuBusy = false
+
+            result.onSuccess {
+                showClearHistoryDialog = false
+                messages.clear()
+                searchQuery = ""
+                searchMode = false
+                onRefreshChats()
+            }
+
+            result.onFailure {
+                error = it.message ?: "پاک‌کردن تاریخچه ناموفق بود"
+            }
+        }
+    }
+
+    fun doLeaveGroup() {
+        menuBusy = true
+
+        ApiClient.manageGroup(token, chat.id, "leave") { result ->
+            menuBusy = false
+
+            result.onSuccess {
+                showLeaveGroupDialog = false
+                onRefreshChats()
+                onBack()
+            }
+
+            result.onFailure {
+                error = it.message ?: "خروج از گروه ناموفق بود"
+            }
+        }
+    }
+
+    fun sendTextMessage() {
+        val content = input.trim()
+
+        if (content.isBlank() || sending) return
+
+        sending = true
+        error = ""
+
+        ApiClient.sendMessage(token, chat.id, content) { result ->
+            sending = false
+
+            result.onSuccess {
+                input = ""
+                loadMessages()
+                onRefreshChats()
+            }
+
+            result.onFailure {
+                error = it.message ?: "ارسال پیام ناموفق بود"
+            }
         }
     }
 
@@ -1943,7 +3084,7 @@ private fun ChatScreen(
                         onClick = {
                             deleteForEveryone = false
                             showActions = false
-                            showDeleteDialog = true
+                            requestDelete()
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1958,7 +3099,7 @@ private fun ChatScreen(
                             onClick = {
                                 deleteForEveryone = true
                                 showActions = false
-                                showDeleteDialog = true
+                                requestDelete()
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -2061,132 +3202,7 @@ private fun ChatScreen(
                         TextButton(
                             enabled = !actionLoading &&
                                 editText.trim().isNotEmpty(),
-                            onClick = {
-                                val message = selectedMessage
-                                    ?: return@TextButton
-
-                                val newContent = editText.trim()
-
-                                actionLoading = true
-
-                                ApiClient.editMessage(
-                                    token,
-                                    message.id,
-                                    newContent
-                                ) { result ->
-                                    actionLoading = false
-
-                                    result.onSuccess {
-                                        showEditDialog = false
-                                        selectedMessage = null
-                                        loadMessages()
-                                        onRefreshChats()
-                                    }
-
-                                    result.onFailure {
-                                        error = it.message
-                                            ?: "ویرایش پیام ناموفق بود"
-                                    }
-                                }
-                            }
-                        ) {
-                            Text(
-                                localizedText(
-                                    if (actionLoading) "در حال ذخیره..." else "ذخیره"
-                                ),
-                                color = Accent
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showDeleteDialog && selectedMessage != null) {
-        Dialog(
-            onDismissRequest = {
-                if (!actionLoading) {
-                    showDeleteDialog = false
-                }
-            }
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 280.dp),
-                shape = RoundedCornerShape(20.dp),
-                color = SurfaceDark
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp)
-                ) {
-                    VText(
-                        if (deleteForEveryone) {
-                            "حذف برای همه"
-                        } else {
-                            "حذف برای من"
-                        },
-                        16,
-                        bold = true
-                    )
-
-                    Spacer(Modifier.height(12.dp))
-
-                    VText(
-                        if (deleteForEveryone) {
-                            "این پیام از گفتگوی تمام اعضا حذف می‌شود."
-                        } else {
-                            "این پیام فقط از گفتگوی شما حذف می‌شود."
-                        },
-                        12,
-                        color = Muted
-                    )
-
-                    Spacer(Modifier.height(15.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(
-                            enabled = !actionLoading,
-                            onClick = {
-                                showDeleteDialog = false
-                            }
-                        ) {
-                            Text(localizedText("انصراف"), color = Muted)
-                        }
-
-                        TextButton(
-                            enabled = !actionLoading,
-                            onClick = {
-                                val message = selectedMessage
-                                    ?: return@TextButton
-
-                                actionLoading = true
-
-                                ApiClient.deleteMessage(
-                                    token,
-                                    message.id,
-                                    deleteForEveryone
-                                ) { result ->
-                                    actionLoading = false
-
-                                    result.onSuccess {
-                                        showDeleteDialog = false
-                                        selectedMessage = null
-                                        loadMessages()
-                                        onRefreshChats()
-                                    }
-
-                                    result.onFailure {
-                                        error = it.message
-                                            ?: "حذف پیام ناموفق بود"
-                                    }
-                                }
-                            }
+                            onClick = { doDeleteSelected() }
                         ) {
                             Text(
                                 localizedText(
@@ -2208,20 +3224,7 @@ private fun ChatScreen(
             title = { Text("پاک‌کردن تاریخچه", color = Color.White) },
             text = { Text("تاریخچه این گفتگو فقط از حساب تو پاک می‌شود.", color = Muted) },
             confirmButton = {
-                TextButton(enabled = !menuBusy, onClick = {
-                    menuBusy = true
-                    ApiClient.clearChatHistory(token, chat.id) { result ->
-                        menuBusy = false
-                        result.onSuccess {
-                            showClearHistoryDialog = false
-                            messages.clear()
-                            searchQuery = ""
-                            searchMode = false
-                            onRefreshChats()
-                        }
-                        result.onFailure { error = it.message ?: "پاک‌کردن تاریخچه ناموفق بود" }
-                    }
-                }) { Text(if (menuBusy) "در حال انجام..." else "پاک‌کردن", color = ErrorColor) }
+                TextButton(enabled = !menuBusy, onClick = { doClearHistory() }) { Text(if (menuBusy) "در حال انجام..." else "پاک‌کردن", color = ErrorColor) }
             },
             dismissButton = { TextButton(enabled = !menuBusy, onClick = { showClearHistoryDialog = false }) { Text("انصراف", color = Muted) } }
         )
@@ -2259,18 +3262,7 @@ private fun ChatScreen(
             title = { Text("ترک گروه", color = Color.White) },
             text = { Text("مطمئنی می‌خواهی از این گروه خارج شوی؟", color = Muted) },
             confirmButton = {
-                TextButton(enabled = !menuBusy, onClick = {
-                    menuBusy = true
-                    ApiClient.manageGroup(token, chat.id, "leave") { result ->
-                        menuBusy = false
-                        result.onSuccess {
-                            showLeaveGroupDialog = false
-                            onRefreshChats()
-                            onBack()
-                        }
-                        result.onFailure { error = it.message ?: "خروج از گروه ناموفق بود" }
-                    }
-                }) { Text(if (menuBusy) "در حال خروج..." else "ترک گروه", color = ErrorColor) }
+                TextButton(enabled = !menuBusy, onClick = { doLeaveGroup() }) { Text(if (menuBusy) "در حال خروج..." else "ترک گروه", color = ErrorColor) }
             },
             dismissButton = { TextButton(enabled = !menuBusy, onClick = { showLeaveGroupDialog = false }) { Text("انصراف", color = Muted) } }
         )
@@ -2329,8 +3321,8 @@ private fun ChatScreen(
                     if (chat.type == "private") LocalContactNames.resolve(chat.otherUserId, chat.title) else chat.title,
                     14,
                     bold = true,
-                    maxLines = 1
-                )
+                    maxLines = 1, translate = false
+)
 
                 if (uploadingGroupAvatar) {
                     VText("در حال آپلود تصویر...", 10, color = Muted)
@@ -2374,12 +3366,18 @@ private fun ChatScreen(
                     )
                     DropdownMenuItem(
                         text = { Text("پاک‌کردن تاریخچه برای من", color = Color.White) },
-                        onClick = { showChatMenu = false; showClearHistoryDialog = true }
+                        onClick = {
+                            showChatMenu = false
+                            if (ChatPrefs.confirmDestructive) showClearHistoryDialog = true else doClearHistory()
+                        }
                     )
                     if (chat.type != "private") {
                         DropdownMenuItem(
                             text = { Text("ترک گروه", color = ErrorColor) },
-                            onClick = { showChatMenu = false; showLeaveGroupDialog = true }
+                            onClick = {
+                                showChatMenu = false
+                                if (ChatPrefs.confirmDestructive) showLeaveGroupDialog = true else doLeaveGroup()
+                            }
                         )
                     }
                 }
@@ -2510,33 +3508,7 @@ private fun ChatScreen(
                 Modifier
                     .size(40.dp)
                     .background(Accent, CircleShape)
-                    .clickable {
-                        val content = input.trim()
-
-                        if (content.isNotBlank() && !sending) {
-                            sending = true
-                            error = ""
-
-                            ApiClient.sendMessage(
-                                token,
-                                chat.id,
-                                content
-                            ) { result ->
-                                sending = false
-
-                                result.onSuccess {
-                                    input = ""
-                                    loadMessages()
-                                    onRefreshChats()
-                                }
-
-                                result.onFailure {
-                                    error = it.message
-                                        ?: "ارسال پیام ناموفق بود"
-                                }
-                            }
-                        }
-                    },
+                    .clickable { sendTextMessage() },
                 contentAlignment = Alignment.Center
             ) {
                 VText("➤", 18)
@@ -2548,6 +3520,16 @@ private fun ChatScreen(
         cursorBrush = SolidColor(Color.White),
                 value = input,
                 onValueChange = { input = it },
+                keyboardOptions = if (ChatPrefs.enterToSend) {
+                    androidx.compose.foundation.text.KeyboardOptions(
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Send
+                    )
+                } else {
+                    androidx.compose.foundation.text.KeyboardOptions.Default
+                },
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                    onSend = { sendTextMessage() }
+                ),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 35.dp),
@@ -2555,7 +3537,7 @@ private fun ChatScreen(
                             textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Start,
                     color = Color.White,
-                    fontSize = 14.sp
+                    fontSize = chatTextSize(14).sp
                 ),
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
@@ -2593,7 +3575,7 @@ private fun ChatScreen(
                     modifier = Modifier.background(SurfaceDark)
                 ) {
                     DropdownMenuItem(
-                        text = { VText("📷 عکس", 14) },
+                        text = { VText("عکس", 14) },
                         onClick = {
                             showAttachMenu = false
                             chatImagePicker.launch("image/*")
@@ -2601,7 +3583,7 @@ private fun ChatScreen(
                     )
 
                     DropdownMenuItem(
-                        text = { VText("📎 فایل", 14) },
+                        text = { VText("فایل", 14) },
                         onClick = {
                             showAttachMenu = false
                             chatFilePicker.launch("*/*")
@@ -2661,41 +3643,69 @@ private fun MessageBubble(
                     LocalContactNames.resolve(message.senderId, message.senderName),
                     10,
                     color = Color(0xFF9BC7AC),
-                    bold = true
-                )
+                    bold = true, translate = false
+)
 
                 Spacer(Modifier.height(4.dp))
             }
 
             val attachmentUrl = resolveAttachmentUrl(message.fileUrl)
+            val attachmentCaption = attachmentCaption(message)
 
             when {
                 !message.isDeleted &&
                     message.messageType == "image" &&
-                    attachmentUrl != null ->
-                    ChatImage(attachmentUrl)
+                    attachmentUrl != null -> {
+                    ChatImage(attachmentUrl, mine)
+
+                    if (attachmentCaption.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        VText(
+                            attachmentCaption,
+                            chatTextSize(14),
+                            modifier = Modifier.widthIn(max = 240.dp),
+                            color = Color.White, translate = false
+)
+                    }
+                }
 
                 !message.isDeleted &&
                     message.messageType == "file" &&
-                    attachmentUrl != null ->
-                    ChatFileRow(message.content, attachmentUrl)
+                    attachmentUrl != null -> {
+                    ChatFileRow(
+                        message.id,
+                        attachmentDisplayName(message),
+                        attachmentUrl
+                    )
+
+                    if (attachmentCaption.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        VText(
+                            attachmentCaption,
+                            chatTextSize(14),
+                            modifier = Modifier.widthIn(max = 240.dp),
+                            color = Color.White, translate = false
+)
+                    }
+                }
 
                 else -> VText(
                     when {
                         message.isDeleted ->
-                            "این پیام حذف شده است"
+                            localizedText("این پیام حذف شده است")
 
                         message.messageType == "image" ->
-                            "📷 تصویر"
+                            localizedText("📷 تصویر")
 
                         message.messageType == "file" ->
-                            "📎 فایل"
+                            localizedText("📎 فایل")
 
                         else ->
                             message.content
                     },
-                    14,
-                    color = Color.White
+                    chatTextSize(14),
+                    color = Color.White,
+                    translate = false
                 )
             }
 
@@ -3072,7 +4082,8 @@ private fun ContactsScreen(
                         )
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            VText(contact.name, 13, bold = true, maxLines = 1)
+                            VText(contact.name, 13, bold = true, maxLines = 1, translate = false
+)
                             Spacer(Modifier.height(3.dp))
                             VText(
                                 if (user != null) {
@@ -3095,7 +4106,11 @@ private fun ContactsScreen(
                         } else {
                             TextButton(
                                 onClick = {
-                                    val body = "سلام! من از VYRO Chat استفاده می‌کنم. برای ارتباط راحت‌تر می‌تونی به ما بپیوندی.\nلینک دانلود رسمی VYRO Chat: (به‌زودی)"
+                                    val body = if (activeLanguage == "en") {
+                                        "Hi! I'm using VYRO Chat. Join me for easier communication.\nOfficial VYRO Chat download link: (coming soon)"
+                                    } else {
+                                        "سلام! من از VYRO Chat استفاده می‌کنم. برای ارتباط راحت‌تر می‌تونی به ما بپیوندی.\nلینک دانلود رسمی VYRO Chat: (به‌زودی)"
+                                    }
                                     val smsIntent = Intent(Intent.ACTION_SENDTO).apply {
                                         data = Uri.parse("smsto:${contact.phone}")
                                         putExtra("sms_body", body)
@@ -3105,7 +4120,7 @@ private fun ContactsScreen(
                                     } catch (_: Exception) {
                                         Toast.makeText(
                                             context,
-                                            "برنامه پیامک در دسترس نیست.",
+                                            localizedText("برنامه پیامک در دسترس نیست."),
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     }
@@ -3169,7 +4184,8 @@ private fun PublicUserProfileScreen(
                 val profileDisplayName = LocalContactNames.resolve(item.id, item.displayName)
                 ProfileAvatar(item.avatarUrl, profileDisplayName.take(1), 112)
                 Spacer(Modifier.height(15.dp))
-                VText(profileDisplayName, 21, bold = true)
+                VText(profileDisplayName, 21, bold = true, translate = false
+)
                 Spacer(Modifier.height(24.dp))
                 if (!item.phone.isNullOrBlank()) {
                     ProfileInfoRow("شماره تلفن", item.phone!!)
@@ -3487,7 +4503,8 @@ private fun GroupInfoScreen(
                             }
 
                             Spacer(Modifier.height(12.dp))
-                            VText(info.title, 21, bold = true)
+                            VText(info.title, 21, bold = true, translate = false
+)
                             Spacer(Modifier.height(4.dp))
                             VText(
                                 if (activeLanguage == "en") "${info.members.size} members"
@@ -3556,11 +4573,11 @@ private fun GroupInfoScreen(
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 VText(
-                                    LocalContactNames.resolve(member.id, member.displayName) + if (member.id == myUserId) " (شما)" else "",
+                                    LocalContactNames.resolve(member.id, member.displayName) + if (member.id == myUserId) localizedText(" (شما)") else "",
                                     14,
                                     bold = true,
-                                    maxLines = 1
-                                )
+                                    maxLines = 1, translate = false
+)
                             }
                             when (member.role) {
                                 "owner" -> VText("مالک", 11, color = Accent)
@@ -3706,7 +4723,8 @@ private fun GroupInfoScreen(
                 color = SurfaceDark
             ) {
                 Column(Modifier.padding(18.dp)) {
-                    VText(LocalContactNames.resolve(member.id, member.displayName), 16, bold = true, maxLines = 1)
+                    VText(LocalContactNames.resolve(member.id, member.displayName), 16, bold = true, maxLines = 1, translate = false
+)
                     Spacer(Modifier.height(8.dp))
 
                     if (isOwner && member.role == "member") {
@@ -3867,12 +4885,7 @@ private fun SettingsNavigation(
             privacyMode = true
         )
 
-        "گفتگوها" -> SyncedSettingsScreen(
-            token = token,
-            title = "گفتگوها",
-            onBack = onBack,
-            privacyMode = false
-        )
+        "گفتگوها" -> ChatSettingsScreen(onBack = onBack)
 
         "زبان" -> LanguageSettingsScreen(
             language = language,
@@ -3893,6 +4906,226 @@ private fun SettingsNavigation(
         else -> SettingsScreen(
             onOpen = onOpen
         )
+    }
+}
+
+// ---------- تنظیمات گفتگو ----------
+
+@Composable
+private fun SettingsSectionTitle(title: String) {
+    Spacer(Modifier.height(16.dp))
+    VText(title, 12, color = Accent, bold = true)
+    Spacer(Modifier.height(6.dp))
+}
+
+@Composable
+private fun ChatSwitchRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp)
+            .background(SurfaceDark, RoundedCornerShape(15.dp))
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            VText(title, 13, bold = true)
+
+            if (description.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                VText(description, 11, color = Muted)
+            }
+        }
+
+        Spacer(Modifier.width(10.dp))
+
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = Accent,
+                checkedThumbColor = Color.White
+            )
+        )
+    }
+}
+
+@Composable
+private fun ChatSettingsScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var storageBytes by remember { mutableStateOf(-1L) }
+    var clearing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        storageBytes = withContext(Dispatchers.IO) {
+            attachmentsDirSize(context)
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(18.dp)
+    ) {
+        Header("گفتگوها", onBack)
+
+        SettingsSectionTitle("نمایش")
+
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 5.dp)
+                .background(SurfaceDark, RoundedCornerShape(15.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            VText("اندازه متن پیام‌ها", 13, bold = true)
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                listOf(
+                    0.88f to "کوچک",
+                    1f to "متوسط",
+                    1.15f to "بزرگ",
+                    1.3f to "خیلی بزرگ"
+                ).forEach { (scale, title) ->
+                    val selected = ChatPrefs.textScale == scale
+
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) Accent else SurfaceLight)
+                            .clickable {
+                                ChatPrefs.textScale = scale
+                                ChatPrefs.save(context)
+                            }
+                            .padding(vertical = 10.dp, horizontal = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        VText(title, 11, bold = selected)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Box(
+                Modifier
+                    .background(Accent.copy(alpha = .35f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+            ) {
+                VText("این یک پیام نمونه است.", chatTextSize(14))
+            }
+        }
+
+        SettingsSectionTitle("ارسال پیام")
+
+        ChatSwitchRow(
+            title = "ارسال با دکمه Enter",
+            description = "دکمه Enter کیبورد پیام را می‌فرستد.",
+            checked = ChatPrefs.enterToSend,
+            onChange = {
+                ChatPrefs.enterToSend = it
+                ChatPrefs.save(context)
+            }
+        )
+
+        ChatSwitchRow(
+            title = "اسکرول خودکار به آخرین پیام",
+            description = "با رسیدن پیام جدید، گفتگو به پایین می‌رود.",
+            checked = ChatPrefs.autoScroll,
+            onChange = {
+                ChatPrefs.autoScroll = it
+                ChatPrefs.save(context)
+            }
+        )
+
+        SettingsSectionTitle("رسانه")
+
+        ChatSwitchRow(
+            title = "دانلود خودکار عکس‌ها",
+            description = "اگر خاموش باشد، عکس‌های دریافتی با لمس دانلود می‌شوند.",
+            checked = ChatPrefs.autoDownloadImages,
+            onChange = {
+                ChatPrefs.autoDownloadImages = it
+                ChatPrefs.save(context)
+            }
+        )
+
+        ChatSwitchRow(
+            title = "ذخیره عکس‌های دریافتی در گالری",
+            description = "عکس‌ها در پوشه VYRO ذخیره می‌شوند (اندروید ۱۰ به بالا).",
+            checked = ChatPrefs.saveImagesToGallery,
+            onChange = {
+                ChatPrefs.saveImagesToGallery = it
+                ChatPrefs.save(context)
+            }
+        )
+
+        SettingsSectionTitle("امنیت")
+
+        ChatSwitchRow(
+            title = "تأیید پیش از حذف",
+            description = "قبل از حذف پیام، پاک‌کردن تاریخچه و ترک گروه تأیید گرفته می‌شود.",
+            checked = ChatPrefs.confirmDestructive,
+            onChange = {
+                ChatPrefs.confirmDestructive = it
+                ChatPrefs.save(context)
+            }
+        )
+
+        SettingsSectionTitle("حافظه")
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 5.dp)
+                .background(SurfaceDark, RoundedCornerShape(15.dp))
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                VText("فایل‌های دانلودشده", 13, bold = true)
+                Spacer(Modifier.height(3.dp))
+                VText(
+                    if (storageBytes < 0) "..." else formatFileSize(storageBytes),
+                    11,
+                    color = Muted
+                )
+            }
+
+            TextButton(
+                enabled = !clearing && storageBytes != 0L,
+                onClick = {
+                    clearing = true
+
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            clearAttachmentsCache(context)
+                        }
+
+                        storageBytes = withContext(Dispatchers.IO) {
+                            attachmentsDirSize(context)
+                        }
+
+                        clearing = false
+                    }
+                }
+            ) {
+                Text(localizedText("پاک‌سازی"), color = ErrorColor)
+            }
+        }
     }
 }
 
@@ -4765,10 +5998,11 @@ private fun VText(
     modifier: Modifier = Modifier,
     color: Color = Color.White,
     bold: Boolean = false,
-    maxLines: Int = Int.MAX_VALUE
+    maxLines: Int = Int.MAX_VALUE,
+    translate: Boolean = true
 ) {
-    Text(
-        text = localizedText(text),
+    androidx.compose.material3.Text(
+        text = if (translate) localizedText(text) else text,
         modifier = modifier,
         color = color,
         fontSize = size.sp,

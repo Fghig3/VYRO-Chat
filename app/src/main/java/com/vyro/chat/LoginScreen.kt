@@ -158,11 +158,11 @@ fun LoginScreen(
         Spacer(modifier = Modifier.height(42.dp))
 
         Text(
-            text = if (isRegisterMode) {
+            text = localizedText(if (isRegisterMode) {
                 "ساخت حساب کاربری"
             } else {
                 "ورود به حساب کاربری"
-            },
+            }),
             color = LoginText,
             fontSize = 23.sp,
             fontWeight = FontWeight.Bold
@@ -171,11 +171,11 @@ fun LoginScreen(
         Spacer(modifier = Modifier.height(9.dp))
 
         Text(
-            text = if (isRegisterMode) {
+            text = localizedText(if (isRegisterMode) {
                 "به دنیای VYRO خوش اومدی"
             } else {
                 "برای ادامه وارد حساب خودت شو"
-            },
+            }),
             color = LoginMuted,
             fontSize = 13.sp
         )
@@ -223,7 +223,7 @@ fun LoginScreen(
 
         if (error.isNotBlank()) {
             Text(
-                text = error,
+                text = localizedText(error),
                 color = LoginError,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
@@ -260,11 +260,11 @@ fun LoginScreen(
                 )
             } else {
                 Text(
-                    text = if (isRegisterMode) {
+                    text = localizedText(if (isRegisterMode) {
                         "ساخت حساب و ورود"
                     } else {
                         "ورود"
-                    },
+                    }),
                     color = LoginText,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
@@ -279,21 +279,21 @@ fun LoginScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (isRegisterMode) {
+                text = localizedText(if (isRegisterMode) {
                     "قبلاً حساب ساختی؟ "
                 } else {
                     "حساب کاربری نداری؟ "
-                },
+                }),
                 color = LoginMuted,
                 fontSize = 13.sp
             )
 
             Text(
-                text = if (isRegisterMode) {
+                text = localizedText(if (isRegisterMode) {
                     "وارد شو"
                 } else {
                     "ثبت‌نام کن"
-                },
+                }),
                 color = LoginGreen,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
@@ -352,7 +352,7 @@ private fun LoginInput(
             ) {
                 if (value.isEmpty()) {
                     Text(
-                        text = placeholder,
+                        text = localizedText(placeholder),
                         color = LoginMuted,
                         fontSize = 13.sp
                     )

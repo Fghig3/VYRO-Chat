@@ -541,6 +541,7 @@ object ApiClient {
         fileName: String,
         mimeType: String,
         fileBytes: ByteArray,
+        caption: String,
         callback: (Result<Boolean>) -> Unit
     ) {
         Thread {
@@ -570,7 +571,8 @@ object ApiClient {
                     fields = mapOf(
                         "chat_id" to chatId.toString(),
                         "message_type" to messageType,
-                        "content" to fileName
+                        "content" to caption,
+                        "file_name" to fileName
                     )
                 )
 
