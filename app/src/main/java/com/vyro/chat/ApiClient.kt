@@ -643,6 +643,23 @@ object ApiClient {
         }.start()
     }
 
+    // اعلام حضور کاربر (ضربان هر چند ثانیه) و خروج
+    fun setPresence(
+        token: String,
+        isOnline: Boolean,
+        callback: (Result<Boolean>) -> Unit = {}
+    ) {
+        Thread {
+            try {
+                val body = JSONObject().put("is_online", isOnline)
+                request(BASE_URL + "presence.php", "POST", token, body)
+                mainHandler.post { callback(Result.success(true)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
+            }
+        }.start()
+    }
+
     // رفع مسدودی کاربر
     fun unblockUser(
         token: String,

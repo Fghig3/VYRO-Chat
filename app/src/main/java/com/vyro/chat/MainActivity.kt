@@ -73,6 +73,9 @@ private val Accent = Color(0xFF36745C)
 private val OwnMessageColor = Color(0xFF285B4A)
 private val OtherMessageColor = Color(0xFF202B25)
 private val ErrorColor = Color(0xFFFF7777)
+private val OnlineGreen = Color(0xFF3DDC84)
+private val GroupTint = Color(0xFF12292F)
+private val GroupAccent = Color(0xFF3B8EA0)
 
 private fun createSquareCropIntent(context: Context, source: Uri): Intent {
     val destination = Uri.fromFile(
@@ -417,7 +420,52 @@ private fun localizedText(value: String): String {
     return translations[value] ?: value
 }
 
+/**
+ * هر ۲۵ ثانیه، وقتی اپ باز است، حضور کاربر را به سرور اعلام می‌کند
+ * تا «آنلاین» و «آخرین بازدید» درست کار کنند.
+ */
+private object PresenceTracker {
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    @Volatile var token: String = ""
+    private var running = false
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!running) return
+            beat()
+            handler.postDelayed(this, 25_000L)
+        }
+    }
+
+    fun beat() {
+        if (token.isNotBlank()) ApiClient.setPresence(token, true)
+    }
+
+    fun start() {
+        if (running) return
+        running = true
+        handler.post(tick)
+    }
+
+    fun stop() {
+        if (!running) return
+        running = false
+        handler.removeCallbacks(tick)
+        if (token.isNotBlank()) ApiClient.setPresence(token, false)
+    }
+}
+
 class MainActivity : ComponentActivity() {
+    override fun onStart() {
+        super.onStart()
+        PresenceTracker.start()
+    }
+
+    override fun onStop() {
+        PresenceTracker.stop()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -467,6 +515,11 @@ fun VYROApp() {
 
     LaunchedEffect(token) {
         refreshLocalContactNames(context, token)
+    }
+
+    LaunchedEffect(token) {
+        PresenceTracker.token = token
+        PresenceTracker.beat()
     }
 
     var userId by remember {
@@ -708,7 +761,7 @@ fun VYROApp() {
 
             selectedChat != null -> {
                 ChatScreen(
-                    chat = selectedChat!!,
+                    chat = chats.firstOrNull { it.id == selectedChat!!.id } ?: selectedChat!!,
                     token = token,
                     userId = userId,
                     onBack = {
@@ -1090,12 +1143,12 @@ private fun ChatListItem(
                 if (chat.type == "group") {
                     Modifier
                         .background(
-                            Color(0xFF172820),
+                            GroupTint,
                             RoundedCornerShape(18.dp)
                         )
                         .border(
                             1.dp,
-                            Accent.copy(alpha = 0.38f),
+                            GroupAccent.copy(alpha = 0.60f),
                             RoundedCornerShape(18.dp)
                         )
                 } else {
@@ -1111,11 +1164,24 @@ private fun ChatListItem(
             .padding(13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-                ProfileAvatar(
-            avatarUrl = chat.avatarUrl ?: chat.otherUserAvatarUrl,
-            fallback = chatDisplayName.take(1),
-            size = 52
-        )
+        Box {
+            ProfileAvatar(
+                avatarUrl = chat.avatarUrl ?: chat.otherUserAvatarUrl,
+                fallback = chatDisplayName.take(1),
+                size = 52
+            )
+
+            if (chat.type == "private" && chat.otherUserIsOnline == true) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .width(14.dp)
+                        .height(14.dp)
+                        .background(OnlineGreen, CircleShape)
+                        .border(2.dp, SurfaceDark, CircleShape)
+                )
+            }
+        }
 
         Spacer(Modifier.width(12.dp))
 
@@ -1140,7 +1206,7 @@ private fun ChatListItem(
                     Box(
                         modifier = Modifier
                             .background(
-                                Accent.copy(alpha = 0.20f),
+                                GroupAccent.copy(alpha = 0.28f),
                                 RoundedCornerShape(6.dp)
                             )
                             .padding(horizontal = 7.dp, vertical = 2.dp)
@@ -1148,7 +1214,7 @@ private fun ChatListItem(
                         VText(
                             "گروه",
                             9,
-                            color = Color(0xFF9BC8B1),
+                            color = Color(0xFF9FD3DE),
                             bold = true,
                             maxLines = 1
                         )
@@ -2012,12 +2078,21 @@ private fun ChatScreen(
                         color = Muted
                     )
                 } else {
-                    VText(
-                        presenceLabel(null, chat.otherUserLastSeen),
-                        10,
-                        color = Muted,
-                        maxLines = 1
-                    )
+                    if (chat.otherUserIsOnline == true) {
+                        VText(
+                            if (activeLanguage == "en") "Online" else "آنلاین",
+                            10,
+                            color = OnlineGreen,
+                            maxLines = 1
+                        )
+                    } else {
+                        VText(
+                            presenceLabel(null, chat.otherUserLastSeen),
+                            10,
+                            color = Muted,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
 
@@ -2364,6 +2439,7 @@ private fun ContactsScreen(
     var showGroupDialog by remember { mutableStateOf(false) }
     var groupTitle by remember { mutableStateOf("") }
     var creatingGroup by remember { mutableStateOf(false) }
+    val contactsListState = rememberLazyListState()
 
     fun syncContacts() {
         if (syncing || token.isBlank()) return
@@ -2443,6 +2519,11 @@ private fun ContactsScreen(
         } else {
             permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
         }
+    }
+
+    // وقتی نتیجه‌ی تطبیق می‌رسد یا جست‌وجو عوض می‌شود، لیست از بالا شروع شود
+    LaunchedEffect(matchedUsers, query) {
+        contactsListState.scrollToItem(0)
     }
 
     val filteredContacts = contacts.filter { contact ->
@@ -2612,6 +2693,7 @@ private fun ContactsScreen(
         } else {
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth(),
+                state = contactsListState,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
@@ -3621,7 +3703,12 @@ private fun SyncedSettingsScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(18.dp)) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(18.dp)
+    ) {
         Header(title, onBack)
         Spacer(Modifier.height(18.dp))
         if (loading) {
