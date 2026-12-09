@@ -534,6 +534,58 @@ object ApiClient {
         }.start()
     }
 
+    // ارسال عکس یا فایل (multipart) به send_attachment.php
+    fun sendAttachment(
+        token: String,
+        chatId: Int,
+        fileName: String,
+        mimeType: String,
+        fileBytes: ByteArray,
+        callback: (Result<Boolean>) -> Unit
+    ) {
+        Thread {
+            try {
+                if (chatId <= 0) {
+                    throw Exception("شناسه گفتگو معتبر نیست")
+                }
+
+                if (fileBytes.isEmpty()) {
+                    throw Exception("فایل خالی است")
+                }
+
+                if (fileBytes.size > MAX_ATTACHMENT_BYTES) {
+                    throw Exception("حجم فایل نباید بیشتر از ۲۵ مگابایت باشد")
+                }
+
+                val messageType =
+                    if (mimeType.startsWith("image/")) "image" else "file"
+
+                postMultipart(
+                    endpoint = "send_attachment.php",
+                    token = token,
+                    fileField = "file",
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    fileBytes = fileBytes,
+                    fields = mapOf(
+                        "chat_id" to chatId.toString(),
+                        "message_type" to messageType,
+                        "content" to fileName
+                    )
+                )
+
+                mainHandler.post {
+                    callback(Result.success(true))
+                }
+
+            } catch (e: Exception) {
+                mainHandler.post {
+                    callback(Result.failure(e))
+                }
+            }
+        }.start()
+    }
+
     // ویرایش پیام
     fun editMessage(
         token: String,
@@ -1352,6 +1404,103 @@ object ApiClient {
             return json
                 .getJSONObject("data")
                 .getString("avatar_url")
+
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    const val MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+
+    // آپلود multipart عمومی (عکس و فایل دلخواه)
+    private fun postMultipart(
+        endpoint: String,
+        token: String,
+        fileField: String,
+        fileName: String,
+        mimeType: String,
+        fileBytes: ByteArray,
+        fields: Map<String, String>
+    ): JSONObject {
+
+        val boundary = "VyroBoundary${System.currentTimeMillis()}"
+        val safeName = fileName
+            .replace("\"", "_")
+            .replace("\r", "")
+            .replace("\n", "")
+
+        val connection =
+            URL(BASE_URL + endpoint).openConnection() as HttpURLConnection
+
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 20000
+            connection.readTimeout = 60000
+            connection.doOutput = true
+
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty(
+                "Content-Type",
+                "multipart/form-data; boundary=$boundary"
+            )
+
+            val fieldParts = fields.map { (name, value) ->
+                (
+                    "--$boundary\r\n" +
+                    "Content-Disposition: form-data; name=\"$name\"\r\n\r\n" +
+                    "$value\r\n"
+                ).toByteArray(Charsets.UTF_8)
+            }
+
+            val fileHeader = (
+                "--$boundary\r\n" +
+                "Content-Disposition: form-data; name=\"$fileField\"; filename=\"$safeName\"\r\n" +
+                "Content-Type: $mimeType\r\n\r\n"
+            ).toByteArray(Charsets.UTF_8)
+
+            val lineEnd = "\r\n".toByteArray(Charsets.UTF_8)
+            val closing = "--$boundary--\r\n".toByteArray(Charsets.UTF_8)
+
+            val total = fieldParts.sumOf { it.size.toLong() } +
+                fileHeader.size + fileBytes.size + lineEnd.size + closing.size
+
+            // بدون بافر کردن کل بدنه در حافظه
+            connection.setFixedLengthStreamingMode(total)
+
+            connection.outputStream.use { output ->
+                fieldParts.forEach { output.write(it) }
+                output.write(fileHeader)
+                output.write(fileBytes)
+                output.write(lineEnd)
+                output.write(closing)
+            }
+
+            val responseCode = connection.responseCode
+
+            val stream =
+                if (responseCode in 200..299) connection.inputStream
+                else connection.errorStream
+
+            val responseText =
+                stream?.bufferedReader()?.use { it.readText() } ?: ""
+
+            val json = try {
+                JSONObject(responseText)
+            } catch (_: Exception) {
+                throw Exception("پاسخ نامعتبر از سرور ($responseCode)")
+            }
+
+            if (
+                responseCode !in 200..299 ||
+                !json.optBoolean("success", false)
+            ) {
+                throw Exception(
+                    json.optString("message", "ارسال فایل ناموفق بود")
+                )
+            }
+
+            return json
 
         } finally {
             connection.disconnect()

@@ -1473,6 +1473,217 @@ private fun NewChatScreen(
     }
 }
 
+private class PickedFile(
+    val name: String,
+    val mime: String,
+    val bytes: ByteArray
+)
+
+// خواندن فایل انتخاب‌شده از سیستم (حداکثر ۲۵ مگابایت)
+private fun readPickedFile(context: Context, uri: Uri): PickedFile? {
+    return try {
+        val resolver = context.contentResolver
+        var name = "file"
+
+        resolver.query(
+            uri,
+            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(
+                    android.provider.OpenableColumns.DISPLAY_NAME
+                )
+                if (index >= 0) {
+                    cursor.getString(index)?.let { name = it }
+                }
+            }
+        }
+
+        val mime = resolver.getType(uri) ?: "application/octet-stream"
+        val limit = ApiClient.MAX_ATTACHMENT_BYTES
+        val output = java.io.ByteArrayOutputStream()
+
+        val stream = resolver.openInputStream(uri) ?: return null
+
+        stream.use { input ->
+            val buffer = ByteArray(16 * 1024)
+            var total = 0
+
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+
+                total += count
+                if (total > limit) return null
+
+                output.write(buffer, 0, count)
+            }
+        }
+
+        PickedFile(name, mime, output.toByteArray())
+    } catch (_: Exception) {
+        null
+    }
+}
+
+// کش حافظه‌ای کوچک تا با اسکرول، عکس‌ها دوباره دانلود نشوند
+private val chatImageCache = android.util.LruCache<String, Bitmap>(24)
+
+private fun resolveAttachmentUrl(fileUrl: String?): String? {
+    if (fileUrl.isNullOrBlank()) return null
+
+    return if (
+        fileUrl.startsWith("http://") ||
+        fileUrl.startsWith("https://")
+    ) {
+        fileUrl
+    } else {
+        API_BASE_URL + fileUrl.trimStart('/')
+    }
+}
+
+// نمایش تصویر داخل پیام؛ با لمس، تمام‌صفحه باز می‌شود
+@Composable
+private fun ChatImage(url: String) {
+    var bitmap by remember(url) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(url) { mutableStateOf(false) }
+    var showFull by remember { mutableStateOf(false) }
+
+    LaunchedEffect(url) {
+        bitmap = null
+        failed = false
+
+        val cached = chatImageCache.get(url)
+        if (cached != null) {
+            bitmap = cached
+            return@LaunchedEffect
+        }
+
+        val loaded = withContext(Dispatchers.IO) {
+            try {
+                val connection = URL(url).openConnection()
+                connection.connectTimeout = 15000
+                connection.readTimeout = 30000
+
+                val bytes = connection.getInputStream().use { it.readBytes() }
+
+                val bounds = BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+
+                var sample = 1
+                while (
+                    bounds.outWidth / sample > 1600 ||
+                    bounds.outHeight / sample > 1600
+                ) {
+                    sample *= 2
+                }
+
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        if (loaded != null) chatImageCache.put(url, loaded)
+        bitmap = loaded
+        failed = loaded == null
+    }
+
+    val current = bitmap
+
+    when {
+        current != null -> {
+            Image(
+                bitmap = current.asImageBitmap(),
+                contentDescription = "تصویر",
+                modifier = Modifier
+                    .widthIn(max = 240.dp)
+                    .heightIn(max = 320.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { showFull = true },
+                contentScale = ContentScale.Fit
+            )
+        }
+
+        failed -> VText("📷 تصویر قابل نمایش نیست", 12, color = Muted)
+
+        else -> Box(
+            Modifier
+                .size(width = 200.dp, height = 140.dp)
+                .background(Color.Black.copy(alpha = .2f), RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(22.dp),
+                color = Accent,
+                strokeWidth = 2.dp
+            )
+        }
+    }
+
+    if (showFull && current != null) {
+        Dialog(onDismissRequest = { showFull = false }) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = .92f))
+                    .clickable { showFull = false },
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    bitmap = current.asImageBitmap(),
+                    contentDescription = "تصویر",
+                    modifier = Modifier.fillMaxWidth(),
+                    contentScale = ContentScale.Fit
+                )
+            }
+        }
+    }
+}
+
+// ردیف فایل داخل پیام؛ با لمس در برنامه یا مرورگر مناسب باز می‌شود
+@Composable
+private fun ChatFileRow(name: String, url: String) {
+    val context = LocalContext.current
+
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable {
+                try {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    )
+                } catch (_: Exception) {
+                    Toast.makeText(
+                        context,
+                        "برنامه‌ای برای باز کردن این فایل پیدا نشد",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        VText("📎", 20)
+        Spacer(Modifier.width(8.dp))
+        VText(
+            name.ifBlank { "فایل" },
+            13,
+            modifier = Modifier.widthIn(max = 200.dp),
+            maxLines = 2
+        )
+    }
+}
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ChatScreen(
@@ -1609,6 +1820,58 @@ private fun ChatScreen(
                 error = it.message ?: "دریافت پیام‌ها ناموفق بود"
             }
         }
+    }
+
+    var showAttachMenu by remember { mutableStateOf(false) }
+
+    fun sendPickedFile(uri: Uri) {
+        if (sending) return
+
+        sending = true
+        error = ""
+
+        scope.launch {
+            val picked = withContext(Dispatchers.IO) {
+                readPickedFile(context, uri)
+            }
+
+            if (picked == null) {
+                sending = false
+                error = "خواندن فایل ناموفق بود یا حجم آن بیشتر از ۲۵ مگابایت است"
+                return@launch
+            }
+
+            ApiClient.sendAttachment(
+                token,
+                chat.id,
+                picked.name,
+                picked.mime,
+                picked.bytes
+            ) { result ->
+                sending = false
+
+                result.onSuccess {
+                    loadMessages()
+                    onRefreshChats()
+                }
+
+                result.onFailure {
+                    error = it.message ?: "ارسال فایل ناموفق بود"
+                }
+            }
+        }
+    }
+
+    val chatImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) sendPickedFile(uri)
+    }
+
+    val chatFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) sendPickedFile(uri)
     }
 
     LaunchedEffect(chat.id) {
@@ -2309,6 +2572,44 @@ private fun ChatScreen(
                 }
             )
 
+            Spacer(Modifier.width(6.dp))
+
+            Box {
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = !sending) {
+                            showAttachMenu = true
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    VText("📎", 20)
+                }
+
+                DropdownMenu(
+                    expanded = showAttachMenu,
+                    onDismissRequest = { showAttachMenu = false },
+                    modifier = Modifier.background(SurfaceDark)
+                ) {
+                    DropdownMenuItem(
+                        text = { VText("📷 عکس", 14) },
+                        onClick = {
+                            showAttachMenu = false
+                            chatImagePicker.launch("image/*")
+                        }
+                    )
+
+                    DropdownMenuItem(
+                        text = { VText("📎 فایل", 14) },
+                        onClick = {
+                            showAttachMenu = false
+                            chatFilePicker.launch("*/*")
+                        }
+                    )
+                }
+            }
+
             if (sending) {
                 Spacer(Modifier.width(8.dp))
 
@@ -2366,23 +2667,37 @@ private fun MessageBubble(
                 Spacer(Modifier.height(4.dp))
             }
 
-            VText(
-                when {
-                    message.isDeleted ->
-                        "این پیام حذف شده است"
+            val attachmentUrl = resolveAttachmentUrl(message.fileUrl)
 
-                    message.messageType == "image" ->
-                        "📷 تصویر"
+            when {
+                !message.isDeleted &&
+                    message.messageType == "image" &&
+                    attachmentUrl != null ->
+                    ChatImage(attachmentUrl)
 
-                    message.messageType == "file" ->
-                        "📎 فایل"
+                !message.isDeleted &&
+                    message.messageType == "file" &&
+                    attachmentUrl != null ->
+                    ChatFileRow(message.content, attachmentUrl)
 
-                    else ->
-                        message.content
-                },
-                14,
-                color = Color.White
-            )
+                else -> VText(
+                    when {
+                        message.isDeleted ->
+                            "این پیام حذف شده است"
+
+                        message.messageType == "image" ->
+                            "📷 تصویر"
+
+                        message.messageType == "file" ->
+                            "📎 فایل"
+
+                        else ->
+                            message.content
+                    },
+                    14,
+                    color = Color.White
+                )
+            }
 
             Spacer(Modifier.height(5.dp))
 
