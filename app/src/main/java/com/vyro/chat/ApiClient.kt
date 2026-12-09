@@ -74,7 +74,8 @@ object ApiClient {
         val avatarUrl: String?,
         val bio: String?,
         val isOnline: Boolean? = null,
-        val lastSeen: String? = null
+        val lastSeen: String? = null,
+        val isBlockedByMe: Boolean = false
     )
 
     data class SearchUser(
@@ -642,6 +643,26 @@ object ApiClient {
         }.start()
     }
 
+    // رفع مسدودی کاربر
+    fun unblockUser(
+        token: String,
+        userId: Int,
+        callback: (Result<Boolean>) -> Unit
+    ) {
+        Thread {
+            try {
+                if (userId <= 0) throw Exception("شناسه کاربر معتبر نیست")
+                val body = JSONObject()
+                    .put("user_id", userId)
+                    .put("action", "unblock")
+                request(BASE_URL + "blocked_users.php", "POST", token, body)
+                mainHandler.post { callback(Result.success(true)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
+            }
+        }.start()
+    }
+
     // ساخت گفتگوی خصوصی با شناسه کاربر
     fun createPrivateChatById(
         token: String,
@@ -898,7 +919,8 @@ object ApiClient {
                     avatarUrl = nullableString(profile, "avatar_url"),
                     bio = nullableString(profile, "bio"),
                     isOnline = if (profile.has("is_online") && !profile.isNull("is_online")) profile.optBoolean("is_online") else null,
-                    lastSeen = nullableString(profile, "last_seen")
+                    lastSeen = nullableString(profile, "last_seen"),
+                    isBlockedByMe = profile.optBoolean("is_blocked_by_me", false)
                 )
 
                 mainHandler.post {

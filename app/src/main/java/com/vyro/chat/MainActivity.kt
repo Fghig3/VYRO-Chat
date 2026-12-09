@@ -170,14 +170,16 @@ private fun formatPresenceLastSeen(value: String?): String? {
     }
 }
 
-private fun presenceLabel(isOnline: Boolean?, lastSeen: String?): String? {
-    if (isOnline == true) return if (activeLanguage == "en") "Online" else "آنلاین"
+// فقط «آخرین بازدید» نمایش داده می‌شود (بدون آنلاین/آفلاین).
+// اگر کاربر دسترسی را بسته باشد یا زمان در دسترس نباشد: «آخرین بازدید به تازگی»
+@Suppress("UNUSED_PARAMETER")
+private fun presenceLabel(isOnline: Boolean?, lastSeen: String?): String {
     val formatted = formatPresenceLastSeen(lastSeen)
-    if (formatted != null) {
-        return if (activeLanguage == "en") "Last seen: $formatted" else "آخرین بازدید: $formatted"
+    return if (formatted != null) {
+        if (activeLanguage == "en") "Last seen: $formatted" else "آخرین بازدید: $formatted"
+    } else {
+        if (activeLanguage == "en") "Last seen recently" else "آخرین بازدید به تازگی"
     }
-    if (isOnline == false) return if (activeLanguage == "en") "Offline" else "آفلاین"
-    return null
 }
 
 
@@ -208,6 +210,42 @@ private fun normalizePhoneForMatching(raw: String): String? {
     }
 
     return null
+}
+
+/**
+ * نام‌های ذخیره‌شده در دفترچه تلفن را بدون نیاز به باز کردن تب مخاطبین
+ * با کاربران VYRO تطبیق می‌دهد تا در لیست گفتگوها و چت‌ها نمایش داده شوند.
+ */
+private fun refreshLocalContactNames(context: Context, token: String) {
+    if (token.isBlank()) return
+    val granted = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.READ_CONTACTS
+    ) == PackageManager.PERMISSION_GRANTED
+    if (!granted) return
+
+    Thread {
+        val localContacts = readDeviceContacts(context)
+        val phones = localContacts.mapNotNull { it.normalizedPhone }.distinct()
+        if (phones.isEmpty()) return@Thread
+
+        ApiClient.matchContacts(token, phones) { result ->
+            result.onSuccess { users ->
+                val localNamesByPhone = localContacts.mapNotNull { contact ->
+                    contact.normalizedPhone?.let { it to contact.name }
+                }.toMap()
+
+                val namesByUserId = users.mapNotNull { user ->
+                    val normalized = user.matchedPhone
+                        ?.let { normalizePhoneForMatching(it) }
+                    val localName = normalized?.let { localNamesByPhone[it] }
+                    if (localName.isNullOrBlank()) null else user.id to localName
+                }.toMap()
+
+                LocalContactNames.update(context, namesByUserId)
+            }
+        }
+    }.start()
 }
 
 private fun readDeviceContacts(context: Context): List<DeviceContact> {
@@ -425,6 +463,10 @@ fun VYROApp() {
 
     var token by remember {
         mutableStateOf(prefs.getString("token", null) ?: "")
+    }
+
+    LaunchedEffect(token) {
+        refreshLocalContactNames(context, token)
     }
 
     var userId by remember {
@@ -1111,17 +1153,6 @@ private fun ChatListItem(
                             maxLines = 1
                         )
                     }
-                }
-            }
-
-            if (chat.type == "private") {
-                presenceLabel(chat.otherUserIsOnline, chat.otherUserLastSeen)?.let { status ->
-                    VText(
-                        status,
-                        10,
-                        color = if (chat.otherUserIsOnline == true) Accent else Muted,
-                        maxLines = 1
-                    )
                 }
             }
 
@@ -1972,26 +2003,21 @@ private fun ChatScreen(
                     maxLines = 1
                 )
 
-                VText(
-                    if (uploadingGroupAvatar) {
-                        "در حال آپلود تصویر..."
-                    } else if (chat.type == "group") {
-                        if (activeLanguage == "en") "${chat.memberCount} members" else "${chat.memberCount} عضو"
-                    } else {
-                        "گفتگوی خصوصی"
-                    },
-                    10,
-                    color = Muted
-                )
-                if (chat.type == "private") {
-                    presenceLabel(chat.otherUserIsOnline, chat.otherUserLastSeen)?.let { status ->
-                        VText(
-                            status,
-                            9,
-                            color = if (chat.otherUserIsOnline == true) Accent else Muted,
-                            maxLines = 1
-                        )
-                    }
+                if (uploadingGroupAvatar) {
+                    VText("در حال آپلود تصویر...", 10, color = Muted)
+                } else if (chat.type == "group") {
+                    VText(
+                        if (activeLanguage == "en") "${chat.memberCount} members" else "${chat.memberCount} عضو",
+                        10,
+                        color = Muted
+                    )
+                } else {
+                    VText(
+                        presenceLabel(null, chat.otherUserLastSeen),
+                        10,
+                        color = Muted,
+                        maxLines = 1
+                    )
                 }
             }
 
@@ -2012,12 +2038,7 @@ private fun ChatScreen(
                         text = { Text("پاک‌کردن تاریخچه برای من", color = Color.White) },
                         onClick = { showChatMenu = false; showClearHistoryDialog = true }
                     )
-                    if (chat.type == "private") {
-                        DropdownMenuItem(
-                            text = { Text("مسدودکردن کاربر", color = ErrorColor) },
-                            onClick = { showChatMenu = false; showBlockDialog = true }
-                        )
-                    } else {
+                    if (chat.type != "private") {
                         DropdownMenuItem(
                             text = { Text("ترک گروه", color = ErrorColor) },
                             onClick = { showChatMenu = false; showLeaveGroupDialog = true }
@@ -2717,6 +2738,10 @@ private fun PublicUserProfileScreen(
     onStartChat: (String) -> Unit
 ) {
     var profile by remember(userId) { mutableStateOf<ApiClient.PublicUserProfile?>(null) }
+    var blocked by remember(userId) { mutableStateOf(false) }
+    var blockBusy by remember(userId) { mutableStateOf(false) }
+    var blockError by remember(userId) { mutableStateOf("") }
+    var showBlockConfirm by remember(userId) { mutableStateOf(false) }
     var loading by remember(userId) { mutableStateOf(true) }
     var error by remember(userId) { mutableStateOf("") }
 
@@ -2725,7 +2750,10 @@ private fun PublicUserProfileScreen(
         error = ""
         ApiClient.getPublicProfile(token, userId.toIntOrNull() ?: 0) { result ->
             loading = false
-            result.onSuccess { profile = it }
+            result.onSuccess {
+                profile = it
+                blocked = it.isBlockedByMe
+            }
             result.onFailure { error = it.message ?: "دریافت پروفایل ناموفق بود" }
         }
     }
@@ -2745,14 +2773,6 @@ private fun PublicUserProfileScreen(
                 ProfileAvatar(item.avatarUrl, profileDisplayName.take(1), 112)
                 Spacer(Modifier.height(15.dp))
                 VText(profileDisplayName, 21, bold = true)
-                presenceLabel(item.isOnline, item.lastSeen)?.let { status ->
-                    Spacer(Modifier.height(5.dp))
-                    VText(
-                        status,
-                        12,
-                        color = if (item.isOnline == true) Accent else Muted
-                    )
-                }
                 Spacer(Modifier.height(24.dp))
                 if (!item.phone.isNullOrBlank()) {
                     ProfileInfoRow("شماره تلفن", item.phone!!)
@@ -2762,8 +2782,83 @@ private fun PublicUserProfileScreen(
                     ProfileInfoRow("درباره من", item.bio!!)
                 }
                 Spacer(Modifier.weight(1f))
+                if (blocked) {
+                    VText("این کاربر را مسدود کرده‌ای", 12, color = Muted)
+                    Spacer(Modifier.height(8.dp))
+                }
                 VButton("شروع گفتگو با این کاربر", Modifier.fillMaxWidth()) {
                     onStartChat(userId)
+                }
+                if (blockError.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    VText(blockError, 11, color = ErrorColor)
+                }
+                TextButton(
+                    enabled = !blockBusy,
+                    onClick = {
+                        blockError = ""
+                        if (blocked) {
+                            blockBusy = true
+                            ApiClient.unblockUser(token, item.id) { r ->
+                                blockBusy = false
+                                r.onSuccess { blocked = false }
+                                r.onFailure {
+                                    blockError = it.message ?: "رفع مسدودی ناموفق بود"
+                                }
+                            }
+                        } else {
+                            showBlockConfirm = true
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (blocked) "رفع مسدودی" else "مسدود کردن کاربر",
+                        color = if (blocked) Accent else ErrorColor
+                    )
+                }
+
+                if (showBlockConfirm) {
+                    AlertDialog(
+                        onDismissRequest = { if (!blockBusy) showBlockConfirm = false },
+                        containerColor = SurfaceDark,
+                        title = { Text("مسدود کردن کاربر", color = Color.White) },
+                        text = {
+                            Text(
+                                "این کاربر دیگه نمی‌تونه به تو پیام بده و تو هم نمی‌تونی به اون پیام بدی. هر وقت خواستی از همین صفحه رفع مسدودی می‌کنی.",
+                                color = Muted
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(
+                                enabled = !blockBusy,
+                                onClick = {
+                                    blockBusy = true
+                                    ApiClient.blockUser(token, item.id) { r ->
+                                        blockBusy = false
+                                        showBlockConfirm = false
+                                        r.onSuccess { blocked = true }
+                                        r.onFailure {
+                                            blockError = it.message ?: "مسدود کردن کاربر ناموفق بود"
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    if (blockBusy) "در حال انجام..." else "مسدود کن",
+                                    color = ErrorColor
+                                )
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                enabled = !blockBusy,
+                                onClick = { showBlockConfirm = false }
+                            ) {
+                                Text("انصراف", color = Muted)
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -3069,14 +3164,6 @@ private fun GroupInfoScreen(
                                     bold = true,
                                     maxLines = 1
                                 )
-                                presenceLabel(member.isOnline, member.lastSeen)?.let { status ->
-                                    VText(
-                                        status,
-                                        10,
-                                        color = if (member.isOnline == true) Accent else Muted,
-                                        maxLines = 1
-                                    )
-                                }
                             }
                             when (member.role) {
                                 "owner" -> VText("مالک", 11, color = Accent)
