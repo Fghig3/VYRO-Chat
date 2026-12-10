@@ -48,6 +48,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -755,7 +762,48 @@ private val extraTranslations: Map<String, String> = mapOf(
     "خطای سرور هنگام ذخیره تنظیمات." to "Server error while saving settings.",
     "حجم فایل باید کمتر از ۲۵ مگابایت باشد." to "File size must be under 25 MB.",
     "حجم فایل بیشتر از حد مجاز است." to "The file is larger than the allowed limit.",
-    "گفتگو" to "Chat"
+    "گفتگو" to "Chat",
+    "گروه جدید" to "New group",
+    "از این گروه خارج می‌شی و دیگه پیام‌های جدیدش رو نمی‌بینی." to "You will leave this group and stop seeing its new messages.",
+    "این گفتگو فقط از فهرست و حساب تو حذف می‌شه. طرف مقابل چیزی متوجه نمی‌شه." to "This chat will only be removed from your list. The other person won't be notified.",
+    "حذف گفتگو" to "Delete chat",
+    "کاربری پیدا نشد" to "User not found",
+    "کاربری با این نام کاربری پیدا نشد" to "No user found with this username",
+    "نام کاربری را وارد کن" to "Enter a username",
+    "جست‌وجوی نام، شماره یا @نام‌کاربری" to "Search name, number or @username",
+    "نام کاربری را کامل بنویس و روی «پیدا کردن» بزن" to "Type the full username and tap “Find”",
+    "مخاطب VYROای پیدا نشد" to "No VYRO contacts found",
+    "برای انتخاب از مخاطبین، دسترسی مخاطبین لازم است." to "Contacts access is required to pick from your contacts.",
+    "این کاربر از قبل عضو گروه است" to "This user is already in the group",
+    "اعضای گروه را از مخاطبین انتخاب کن" to "Choose group members from your contacts",
+    "حداقل یک عضو انتخاب کن." to "Select at least one member.",
+    "لینک دعوت معتبر نیست" to "The invite link is not valid",
+    "باز کردن گروه" to "Open group",
+    "پیوستن به گروه" to "Join group",
+    "لینک دعوت گروه" to "Group invite link",
+    "لینک در دسترس نیست" to "Link unavailable",
+    "ساخت لینک دعوت ناموفق بود" to "Could not create the invite link",
+    "ارسال لینک" to "Share link",
+    "لینک کپی شد" to "Link copied",
+    "کپی لینک" to "Copy link",
+    "ساخت لینک جدید" to "New link",
+    "حداقل یک نفر را انتخاب کن." to "Select at least one person.",
+    "نام کاربری (اختیاری)" to "Username (optional)",
+    "مثلاً: ali_vyro" to "e.g. ali_vyro",
+    "حروف انگلیسی، عدد و _ (حداقل ۵ نویسه). دیگران با این نام می‌توانند تو را پیدا کنند." to "English letters, numbers and _ (at least 5 characters). Others can find you with this name.",
+    "نام کاربری باید ۵ تا ۳۲ نویسه، انگلیسی و بدون فاصله باشد و با حرف شروع شود." to "Username must be 5–32 characters, English letters/numbers/_ with no spaces, and start with a letter.",
+    "مطمئنی می‌خوای از حساب خارج بشی؟" to "Are you sure you want to log out?",
+    "پیوستن به گروه ناموفق بود" to "Could not join the group",
+    "نام کاربری باید ۵ تا ۳۲ نویسه و شامل حروف انگلیسی، عدد و _ باشد و با حرف شروع شود." to "Username must be 5–32 characters of English letters, numbers or _ and start with a letter.",
+    "این نام کاربری قبلاً گرفته شده است." to "This username is already taken.",
+    "اجازه ساخت لینک دعوت را ندارید." to "You don't have permission to create an invite link.",
+    "گفتگو از فهرست شما حذف شد." to "Chat removed from your list.",
+    "برای گروه از گزینه ترک گروه استفاده کن." to "Use “Leave group” for groups.",
+    "حذف گفتگو ناموفق بود." to "Could not delete the chat.",
+    "این لینک دعوت معتبر نیست یا منقضی شده است." to "This invite link is invalid or has expired.",
+    "ظرفیت این گروه تکمیل شده است." to "This group is full.",
+    "پیوستن به گروه ناموفق بود." to "Could not join the group.",
+    "لینک دعوت معتبر نیست." to "The invite link is not valid."
 )
 
 // متن‌هایی که عدد داخلشان است (مثلاً تعداد اعضا)
@@ -871,8 +919,16 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractInviteToken(intent.data)?.let { InviteLinks.pending = it }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        extractInviteToken(intent?.data)?.let { InviteLinks.pending = it }
 
         setContent {
             MaterialTheme(
@@ -973,6 +1029,10 @@ fun VYROApp() {
         mutableStateOf(false)
     }
 
+    var showCreateGroup by remember {
+        mutableStateOf(false)
+    }
+
     var loadingChats by remember {
         mutableStateOf(false)
     }
@@ -1011,6 +1071,7 @@ fun VYROApp() {
         selectedChat = null
         publicProfileUsername = null
         showNewChat = false
+        showCreateGroup = false
         currentPage = "گفتگوها"
         settingsPage = "اصلی"
     }
@@ -1036,6 +1097,60 @@ fun VYROApp() {
         }
     }
 
+    fun openChatById(chatId: Int) {
+        ApiClient.getChats(token) { result ->
+            result.onSuccess { serverChats ->
+                chats.clear()
+                chats.addAll(serverChats)
+                selectedChat = serverChats.firstOrNull { it.id == chatId }
+            }
+
+            result.onFailure {
+                chatError = it.message ?: "دریافت گفتگو ناموفق بود"
+            }
+        }
+    }
+
+    fun openProfileByUsername(name: String) {
+        ApiClient.getPublicProfileByUsername(token, name) { result ->
+            result.onSuccess { profile ->
+                publicProfileUsername = profile.id.toString()
+            }
+
+            result.onFailure {
+                Toast.makeText(
+                    context,
+                    localizedText(it.message ?: "کاربری پیدا نشد"),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    // گفتگوی خصوصی: حذف از فهرست — گروه: ترک گروه
+    fun removeChatFromList(chat: ApiClient.ChatInfo) {
+        val done: (Result<Boolean>) -> Unit = { result ->
+            result.onSuccess {
+                chats.removeAll { item -> item.id == chat.id }
+                refreshChats()
+            }
+
+            result.onFailure {
+                Toast.makeText(
+                    context,
+                    localizedText(it.message ?: "عملیات ناموفق بود"),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        if (chat.type == "group") {
+            ApiClient.manageGroup(token, chat.id, "leave", callback = done)
+        } else {
+            ApiClient.deleteChat(token, chat.id, done)
+        }
+    }
+
     BackHandler(enabled = token.isNotBlank()) {
         when {
             publicProfileUsername != null -> {
@@ -1049,6 +1164,10 @@ fun VYROApp() {
             selectedChat != null -> {
                 selectedChat = null
                 refreshChats()
+            }
+
+            showCreateGroup -> {
+                showCreateGroup = false
             }
 
             showNewChat -> {
@@ -1183,6 +1302,25 @@ fun VYROApp() {
                     },
                     onOpenGroup = {
                         showGroupProfile = true
+                    },
+                    onMention = { name ->
+                        openProfileByUsername(name)
+                    },
+                    onInvite = { inviteToken ->
+                        InviteLinks.pending = inviteToken
+                    }
+                )
+            }
+
+            showCreateGroup -> {
+                CreateGroupScreen(
+                    token = token,
+                    onBack = {
+                        showCreateGroup = false
+                    },
+                    onCreated = { chatId ->
+                        showCreateGroup = false
+                        openChatById(chatId)
                     }
                 )
             }
@@ -1231,6 +1369,9 @@ fun VYROApp() {
                                     token = token,
                                     onNewChat = { currentPage = "مخاطبین" },
                                     onOpenProfile = { publicProfileUsername = it },
+                                    onOpenUsername = { name ->
+                                        openProfileByUsername(name)
+                                    },
                                     onStartChat = { targetUserId ->
                                         ApiClient.createPrivateChatById(token, targetUserId) { result ->
                                             result.onSuccess { chatId ->
@@ -1318,6 +1459,11 @@ fun VYROApp() {
                                     onChat = {
                                         selectedChat = it
                                     },
+                                    onNewGroup = {
+                                        showCreateGroup = true
+                                    },
+                                    onDeleteChat = { removeChatFromList(it) },
+                                    onLeaveGroup = { removeChatFromList(it) },
                                     displayName = displayName
                                 )
                             }
@@ -1338,6 +1484,22 @@ fun VYROApp() {
             }
         }
     }
+
+    val pendingInvite = InviteLinks.pending
+    if (token.isNotBlank() && pendingInvite != null) {
+        JoinGroupDialog(
+            token = token,
+            inviteToken = pendingInvite,
+            onDismiss = { InviteLinks.pending = null },
+            onJoined = { chatId ->
+                InviteLinks.pending = null
+                showGroupProfile = false
+                publicProfileUsername = null
+                currentPage = "گفتگوها"
+                openChatById(chatId)
+            }
+        )
+    }
     }
 }
 
@@ -1349,8 +1511,14 @@ private fun HomeScreen(
     onRefresh: () -> Unit,
     onNew: () -> Unit,
     onChat: (ApiClient.ChatInfo) -> Unit,
+    onNewGroup: () -> Unit,
+    onDeleteChat: (ApiClient.ChatInfo) -> Unit,
+    onLeaveGroup: (ApiClient.ChatInfo) -> Unit,
     displayName: String
 ) {
+    var plusMenuOpen by remember { mutableStateOf(false) }
+    var actionChat by remember { mutableStateOf<ApiClient.ChatInfo?>(null) }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -1361,14 +1529,83 @@ private fun HomeScreen(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            VText(
-                "＋",
-                29,
-                Modifier.clickable {
-                    onNew()
-                },
-                color = Accent
-            )
+            Box {
+                VText(
+                    "＋",
+                    29,
+                    Modifier.clickable {
+                        plusMenuOpen = true
+                    },
+                    color = Accent
+                )
+
+                DropdownMenu(
+                    expanded = plusMenuOpen,
+                    onDismissRequest = { plusMenuOpen = false },
+                    modifier = Modifier.background(SurfaceDark)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("گروه جدید", color = Color.White) },
+                        onClick = {
+                            plusMenuOpen = false
+                            onNewGroup()
+                        }
+                    )
+
+                    DropdownMenuItem(
+                        text = { Text("گفتگوی جدید", color = Color.White) },
+                        onClick = {
+                            plusMenuOpen = false
+                            onNew()
+                        }
+                    )
+                }
+            }
+
+            val pendingAction = actionChat
+            if (pendingAction != null) {
+                val isGroupChat = pendingAction.type == "group"
+                val actionTitle = if (isGroupChat) {
+                    pendingAction.title
+                } else {
+                    LocalContactNames.resolve(pendingAction.otherUserId, pendingAction.title)
+                }
+
+                AlertDialog(
+                    onDismissRequest = { actionChat = null },
+                    containerColor = SurfaceDark,
+                    title = { Text(actionTitle, color = Color.White) },
+                    text = {
+                        Text(
+                            if (isGroupChat) {
+                                "از این گروه خارج می‌شی و دیگه پیام‌های جدیدش رو نمی‌بینی."
+                            } else {
+                                "این گفتگو فقط از فهرست و حساب تو حذف می‌شه. طرف مقابل چیزی متوجه نمی‌شه."
+                            },
+                            color = Muted
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                actionChat = null
+                                if (isGroupChat) onLeaveGroup(pendingAction)
+                                else onDeleteChat(pendingAction)
+                            }
+                        ) {
+                            Text(
+                                if (isGroupChat) "ترک گروه" else "حذف گفتگو",
+                                color = ErrorColor
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { actionChat = null }) {
+                            Text("انصراف", color = Muted)
+                        }
+                    }
+                )
+            }
 
             Spacer(Modifier.weight(1f))
 
@@ -1494,9 +1731,11 @@ private fun HomeScreen(
                         chats,
                         key = { it.id }
                     ) { chat ->
-                        ChatListItem(chat) {
-                            onChat(chat)
-                        }
+                        ChatListItem(
+                            chat = chat,
+                            onClick = { onChat(chat) },
+                            onLongClick = { actionChat = chat }
+                        )
                     }
                 }
             }
@@ -1507,7 +1746,8 @@ private fun HomeScreen(
 @Composable
 private fun ChatListItem(
     chat: ApiClient.ChatInfo,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {}
 ) {
     val lastIsAttachment =
         chat.lastMessageType == "image" || chat.lastMessageType == "file"
@@ -1568,9 +1808,10 @@ private fun ChatListItem(
                     )
                 }
             )
-            .clickable {
-                onClick()
-            }
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .padding(13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2654,7 +2895,9 @@ private fun ChatScreen(
     onBack: () -> Unit,
     onRefreshChats: () -> Unit,
     onOpenProfile: (String?) -> Unit,
-    onOpenGroup: () -> Unit = {}
+    onOpenGroup: () -> Unit = {},
+    onMention: (String) -> Unit = {},
+    onInvite: (String) -> Unit = {}
 ) {
     val messages = remember(chat.id) {
         mutableStateListOf<ApiClient.ChatMessage>()
@@ -3483,7 +3726,9 @@ private fun ChatScreen(
                                         selectedMessage = message
                                         showActions = true
                                     }
-                                }
+                                },
+                                onMention = onMention,
+                                onInvite = onInvite
                             )
                         }
                     }
@@ -3611,7 +3856,9 @@ private fun MessageBubble(
     message: ApiClient.ChatMessage,
     mine: Boolean,
     isGroup: Boolean,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    onMention: (String) -> Unit = {},
+    onInvite: (String) -> Unit = {}
 ) {
     Row(
         Modifier.fillMaxWidth(),
@@ -3689,8 +3936,8 @@ private fun MessageBubble(
                     }
                 }
 
-                else -> VText(
-                    when {
+                else -> {
+                    val shownText = when {
                         message.isDeleted ->
                             localizedText("این پیام حذف شده است")
 
@@ -3702,11 +3949,28 @@ private fun MessageBubble(
 
                         else ->
                             message.content
-                    },
-                    chatTextSize(14),
-                    color = Color.White,
-                    translate = false
-                )
+                    }
+
+                    val hasLinks = !message.isDeleted &&
+                        message.messageType != "image" &&
+                        message.messageType != "file" &&
+                        hasMessageLinks(shownText)
+
+                    if (hasLinks) {
+                        androidx.compose.material3.Text(
+                            text = buildLinkedMessage(shownText, onMention, onInvite),
+                            color = Color.White,
+                            fontSize = chatTextSize(14).sp
+                        )
+                    } else {
+                        VText(
+                            shownText,
+                            chatTextSize(14),
+                            color = Color.White,
+                            translate = false
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.height(5.dp))
@@ -3749,7 +4013,8 @@ private fun ContactsScreen(
     onNewChat: () -> Unit,
     onOpenProfile: (String) -> Unit,
     onStartChat: (Int) -> Unit,
-    onGroupCreated: (Int) -> Unit
+    onGroupCreated: (Int) -> Unit,
+    onOpenUsername: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -3958,7 +4223,30 @@ private fun ContactsScreen(
         }
 
         Spacer(Modifier.height(14.dp))
-        VInput(query, { query = it }, "جست‌وجوی نام یا شماره...")
+        VInput(query, { query = it }, "جست‌وجوی نام، شماره یا @نام‌کاربری")
+
+        val usernameQuery = query.trim()
+        if (usernameQuery.startsWith("@") && usernameQuery.length > 1) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceDark, RoundedCornerShape(14.dp))
+                    .clickable { onOpenUsername(usernameQuery) }
+                    .padding(13.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                VText(
+                    if (activeLanguage == "en") "Find $usernameQuery"
+                    else "پیدا کردن $usernameQuery",
+                    13,
+                    color = Accent,
+                    bold = true,
+                    translate = false
+                )
+            }
+        }
+
         Spacer(Modifier.height(10.dp))
 
         if (selectedUserIds.isNotEmpty()) {
@@ -4187,6 +4475,10 @@ private fun PublicUserProfileScreen(
                 VText(profileDisplayName, 21, bold = true, translate = false
 )
                 Spacer(Modifier.height(24.dp))
+                if (!item.publicUsername.isNullOrBlank()) {
+                    ProfileInfoRow("نام کاربری", "@${item.publicUsername}")
+                    Spacer(Modifier.height(10.dp))
+                }
                 if (!item.phone.isNullOrBlank()) {
                     ProfileInfoRow("شماره تلفن", item.phone!!)
                     Spacer(Modifier.height(10.dp))
@@ -4335,7 +4627,7 @@ private fun GroupInfoScreen(
     var editTitle by remember { mutableStateOf("") }
     var editDescription by remember { mutableStateOf("") }
     var showAdd by remember { mutableStateOf(false) }
-    var addPhone by remember { mutableStateOf("") }
+    var showInvite by remember { mutableStateOf(false) }
     var selectedMember by remember { mutableStateOf<ApiClient.GroupMember?>(null) }
     var showLeave by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
@@ -4535,10 +4827,13 @@ private fun GroupInfoScreen(
                                     showEdit = true
                                 }
                                 VButton("افزودن عضو", Modifier.weight(1f)) {
-                                    addPhone = ""
                                     error = ""
                                     showAdd = true
                                 }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            VButton("لینک دعوت گروه", Modifier.fillMaxWidth()) {
+                                showInvite = true
                             }
                             Spacer(Modifier.height(16.dp))
                         }
@@ -4654,63 +4949,81 @@ private fun GroupInfoScreen(
         }
     }
 
-    // ---------- افزودن عضو با شماره موبایل ----------
+    // ---------- افزودن عضو از مخاطبین (یا با @نام‌کاربری) ----------
     if (showAdd) {
-        Dialog(onDismissRequest = { if (!busy) showAdd = false }) {
+        val picked = remember { mutableStateListOf<Int>() }
+
+        Dialog(
+            onDismissRequest = { if (!busy) showAdd = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
             Surface(
-                modifier = Modifier.fillMaxWidth().widthIn(max = 290.dp),
-                shape = RoundedCornerShape(20.dp),
-                color = SurfaceDark
+                modifier = Modifier.fillMaxSize(),
+                color = Background
             ) {
-                Column(Modifier.padding(18.dp)) {
-                    VText("افزودن عضو", 16, bold = true)
-                    Spacer(Modifier.height(15.dp))
-                    GroupInputField(addPhone, { addPhone = it }, "شماره موبایل کاربر")
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(18.dp)
+                ) {
+                    Header("افزودن عضو", onBack = { if (!busy) showAdd = false })
+                    Spacer(Modifier.height(14.dp))
+
+                    ContactPickerList(
+                        token = token,
+                        excludeUserIds = info?.members?.map { it.id }?.toSet() ?: emptySet(),
+                        selectedIds = picked,
+                        modifier = Modifier.weight(1f)
+                    )
+
                     if (error.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        VText(error, 11, color = ErrorColor)
+                        Spacer(Modifier.height(6.dp))
+                        VText(error, 12, color = ErrorColor)
                     }
-                    Spacer(Modifier.height(16.dp))
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+
+                    Spacer(Modifier.height(10.dp))
+
+                    VButton(
+                        if (busy) {
+                            "در حال انجام..."
+                        } else if (picked.isEmpty()) {
+                            "افزودن"
+                        } else if (activeLanguage == "en") {
+                            "Add (${picked.size})"
+                        } else {
+                            "افزودن (${picked.size})"
+                        },
+                        Modifier.fillMaxWidth()
                     ) {
-                        TextButton(enabled = !busy, onClick = { showAdd = false }) {
-                            Text(localizedText("انصراف"), color = Muted)
-                        }
-                        TextButton(
-                            enabled = !busy && addPhone.trim().isNotEmpty(),
-                            onClick = {
-                                busy = true
-                                error = ""
-                                ApiClient.searchUsers(token, addPhone.trim()) { result ->
-                                    busy = false
-                                    result.onSuccess { users ->
-                                        val user = users.firstOrNull()
-                                        if (user == null) {
-                                            error = "کاربری با این شماره پیدا نشد"
-                                        } else {
-                                            manage(
-                                                "add_members",
-                                                mapOf("member_ids" to listOf(user.id))
-                                            ) {
-                                                showAdd = false
-                                                load()
-                                            }
-                                        }
-                                    }
-                                    result.onFailure {
-                                        error = it.message ?: "جستجوی کاربر ناموفق بود"
-                                    }
-                                }
+                        if (busy) return@VButton
+                        if (picked.isEmpty()) {
+                            error = "حداقل یک نفر را انتخاب کن."
+                        } else {
+                            manage(
+                                "add_members",
+                                mapOf("member_ids" to picked.toList())
+                            ) {
+                                showAdd = false
+                                load()
                             }
-                        ) {
-                            Text(localizedText("افزودن"), color = Accent)
                         }
                     }
                 }
             }
         }
+    }
+
+    // ---------- لینک دعوت گروه ----------
+    if (showInvite) {
+        InviteLinkDialog(
+            token = token,
+            chatId = chat.id,
+            groupTitle = info?.title ?: chat.title,
+            onDismiss = { showInvite = false }
+        )
     }
 
     // ---------- عملیات روی یک عضو ----------
@@ -5390,6 +5703,8 @@ private fun AccountScreen(
     var nameInput by remember { mutableStateOf(displayName) }
     var phoneInput by remember { mutableStateOf("") }
     var bioInput by remember { mutableStateOf("") }
+    var usernameInput by remember { mutableStateOf("") }
+    var showLogoutConfirm by remember { mutableStateOf(false) }
     var avatarUrl by remember { mutableStateOf<String?>(null) }
 
     var loading by remember { mutableStateOf(true) }
@@ -5402,6 +5717,7 @@ private fun AccountScreen(
         nameInput = profile.displayName
         phoneInput = profile.phone ?: ""
         bioInput = profile.bio ?: ""
+        usernameInput = profile.publicUsername ?: ""
         avatarUrl = profile.avatarUrl
     }
 
@@ -5586,6 +5902,26 @@ private fun AccountScreen(
 
                     Spacer(Modifier.height(16.dp))
 
+                    VText("نام کاربری (اختیاری)", 12, color = Muted)
+
+                    Spacer(Modifier.height(7.dp))
+
+                    VInput(
+                        usernameInput,
+                        { usernameInput = it.replace(" ", "") },
+                        "مثلاً: ali_vyro"
+                    )
+
+                    Spacer(Modifier.height(5.dp))
+
+                    VText(
+                        "حروف انگلیسی، عدد و _ (حداقل ۵ نویسه). دیگران با این نام می‌توانند تو را پیدا کنند.",
+                        10,
+                        color = Muted
+                    )
+
+                    Spacer(Modifier.height(16.dp))
+
                     VText("شماره تلفن حساب", 12, color = Muted)
 
                     Spacer(Modifier.height(7.dp))
@@ -5654,6 +5990,7 @@ private fun AccountScreen(
                     val cleanName = nameInput.trim()
                     val cleanPhone = phoneInput.trim()
                     val cleanBio = bioInput.trim()
+                    val cleanUsername = usernameInput.trim().removePrefix("@")
 
                     when {
                         cleanName.isBlank() -> {
@@ -5668,13 +6005,19 @@ private fun AccountScreen(
                             error = "بیو نباید بیشتر از ۵۰۰ کاراکتر باشد."
                         }
 
+                        cleanUsername.isNotEmpty() &&
+                            !PUBLIC_USERNAME_REGEX.matches(cleanUsername) -> {
+                            error = "نام کاربری باید ۵ تا ۳۲ نویسه، انگلیسی و بدون فاصله باشد و با حرف شروع شود."
+                        }
+
                         else -> {
                             saving = true
 
-                            ApiClient.updateProfile(
+                            ApiClient.updateProfileWithUsername(
                                 token,
                                 cleanName,
-                                cleanBio
+                                cleanBio,
+                                cleanUsername
                             ) { result ->
                                 saving = false
 
@@ -5687,6 +6030,8 @@ private fun AccountScreen(
                                                 .takeIf { it.isNotBlank() },
                                             avatarUrl = avatarUrl,
                                             bio = cleanBio
+                                                .takeIf { it.isNotBlank() },
+                                            publicUsername = cleanUsername
                                                 .takeIf { it.isNotBlank() }
                                         )
 
@@ -5706,17 +6051,43 @@ private fun AccountScreen(
                     }
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(8.dp))
+
+                // خروج از حساب: انتهای صفحه، قرمز (مثل «مسدود کردن»)
+                TextButton(
+                    onClick = { showLogoutConfirm = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("خروج از حساب کاربری", color = ErrorColor)
+                }
+
+                Spacer(Modifier.height(24.dp))
             }
         }
+    }
 
-        Spacer(Modifier.height(10.dp))
-        VButton(
-            "خروج از حساب کاربری",
-            Modifier.fillMaxWidth()
-        ) {
-            onLogout()
-        }
+    if (showLogoutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLogoutConfirm = false },
+            containerColor = SurfaceDark,
+            title = { Text("خروج از حساب کاربری", color = Color.White) },
+            text = { Text("مطمئنی می‌خوای از حساب خارج بشی؟", color = Muted) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLogoutConfirm = false
+                        onLogout()
+                    }
+                ) {
+                    Text("خروج", color = ErrorColor)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutConfirm = false }) {
+                    Text("انصراف", color = Muted)
+                }
+            }
+        )
     }
 }
 
@@ -6088,5 +6459,625 @@ private fun formatTime(value: String?): String {
 
     } catch (_: Exception) {
         value
+    }
+}
+
+// ======================================================================
+//  نسخه ۹: انتخاب اعضا از مخاطبین، ساخت گروه، لینک دعوت، نام کاربری
+// ======================================================================
+
+/** لینک‌های دعوتی که از بیرون برنامه (یا از داخل پیام) باز می‌شوند. */
+private object InviteLinks {
+    var pending by mutableStateOf<String?>(null)
+}
+
+private val INVITE_TOKEN_ONLY = Regex("^[a-f0-9]{32}$")
+
+/** از vyro://join/TOKEN یا https://.../join.php?t=TOKEN توکن دعوت را بیرون می‌کشد. */
+private fun extractInviteToken(uri: Uri?): String? {
+    if (uri == null) return null
+    val candidate = when {
+        uri.scheme == "vyro" && uri.host == "join" -> uri.pathSegments.firstOrNull()
+        uri.path?.endsWith("join.php") == true -> uri.getQueryParameter("t")
+        else -> null
+    }
+    return candidate?.takeIf { INVITE_TOKEN_ONLY.matches(it) }
+}
+
+private val MENTION_REGEX = Regex("(?<![A-Za-z0-9_])@([A-Za-z][A-Za-z0-9_]{4,31})")
+private val INVITE_LINK_REGEX =
+    Regex("(?:https?://[^\\s]*?/join\\.php\\?t=|vyro://join/)([a-f0-9]{32})")
+private val LinkColor = Color(0xFF8CC8FF)
+private val PUBLIC_USERNAME_REGEX = Regex("^[A-Za-z][A-Za-z0-9_]{4,31}\$")
+
+private fun hasMessageLinks(text: String): Boolean =
+    MENTION_REGEX.containsMatchIn(text) || INVITE_LINK_REGEX.containsMatchIn(text)
+
+/** @نام‌کاربری و لینک دعوت گروه را داخل متن پیام قابل لمس می‌کند. */
+private fun buildLinkedMessage(
+    text: String,
+    onMention: (String) -> Unit,
+    onInvite: (String) -> Unit
+): AnnotatedString {
+    class Hit(val range: IntRange, val kind: Int, val value: String)
+
+    val hits = mutableListOf<Hit>()
+    INVITE_LINK_REGEX.findAll(text).forEach {
+        hits.add(Hit(it.range, 1, it.groupValues[1]))
+    }
+    MENTION_REGEX.findAll(text).forEach {
+        hits.add(Hit(it.range, 0, it.groupValues[1]))
+    }
+    hits.sortBy { it.range.first }
+
+    val linkStyle = TextLinkStyles(
+        style = SpanStyle(color = LinkColor, textDecoration = TextDecoration.Underline)
+    )
+
+    return buildAnnotatedString {
+        var cursor = 0
+        for (hit in hits) {
+            if (hit.range.first < cursor) continue // هم‌پوشانی
+            append(text.substring(cursor, hit.range.first))
+            val shown = text.substring(hit.range.first, hit.range.last + 1)
+            if (hit.kind == 0) {
+                withLink(
+                    LinkAnnotation.Clickable(tag = "mention", styles = linkStyle) {
+                        onMention(hit.value)
+                    }
+                ) { append(shown) }
+            } else {
+                withLink(
+                    LinkAnnotation.Clickable(tag = "invite", styles = linkStyle) {
+                        onInvite(hit.value)
+                    }
+                ) { append(shown) }
+            }
+            cursor = hit.range.last + 1
+        }
+        if (cursor < text.length) append(text.substring(cursor))
+    }
+}
+
+private data class PickerEntry(
+    val id: Int,
+    val name: String,
+    val subtitle: String,
+    val avatarUrl: String?
+)
+
+/**
+ * فهرست مخاطبینِ عضو VYRO برای انتخاب چندنفره (مثل تلگرام).
+ * با نوشتن @نام‌کاربری هم می‌شود کاربر را پیدا و اضافه کرد.
+ * شناسه‌های انتخاب‌شده در selectedIds ذخیره می‌شوند.
+ */
+@Composable
+private fun ContactPickerList(
+    token: String,
+    excludeUserIds: Set<Int>,
+    selectedIds: androidx.compose.runtime.snapshots.SnapshotStateList<Int>,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var members by remember { mutableStateOf<List<PickerEntry>>(emptyList()) }
+    val extra = remember { mutableStateListOf<PickerEntry>() }
+    var query by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    var lookupBusy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var permissionDenied by remember { mutableStateOf(false) }
+
+    fun load() {
+        if (token.isBlank()) return
+        loading = true
+        error = ""
+
+        scope.launch {
+            val localContacts = withContext(Dispatchers.IO) {
+                readDeviceContacts(context)
+            }
+            val phones = localContacts.mapNotNull { it.normalizedPhone }.distinct()
+
+            if (phones.isEmpty()) {
+                members = emptyList()
+                loading = false
+                return@launch
+            }
+
+            ApiClient.matchContacts(token, phones) { result ->
+                loading = false
+
+                result.onSuccess { users ->
+                    val namesByPhone = localContacts.mapNotNull { contact ->
+                        contact.normalizedPhone?.let { it to contact.name }
+                    }.toMap()
+
+                    members = users.map { user ->
+                        val normalized = user.matchedPhone
+                            ?.let { normalizePhoneForMatching(it) }
+                        PickerEntry(
+                            id = user.id,
+                            name = normalized?.let { namesByPhone[it] }
+                                ?: user.displayName,
+                            subtitle = user.matchedPhone ?: "",
+                            avatarUrl = user.avatarUrl
+                        )
+                    }.sortedBy { it.name.lowercase() }
+                }
+
+                result.onFailure {
+                    error = it.message ?: "همگام‌سازی مخاطبین ناموفق بود"
+                }
+            }
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        permissionDenied = !granted
+        if (granted) load()
+    }
+
+    LaunchedEffect(token) {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (granted) load() else permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+    }
+
+    val trimmedQuery = query.trim()
+    val usernameMode = trimmedQuery.startsWith("@")
+
+    val visible = (extra + members)
+        .distinctBy { it.id }
+        .filter { it.id !in excludeUserIds }
+        .filter {
+            usernameMode || trimmedQuery.isBlank() ||
+                it.name.contains(trimmedQuery, ignoreCase = true) ||
+                it.subtitle.contains(trimmedQuery, ignoreCase = true)
+        }
+
+    Column(modifier) {
+        VInput(query, { query = it }, "جست‌وجوی نام، شماره یا @نام‌کاربری")
+        Spacer(Modifier.height(10.dp))
+
+        if (usernameMode && trimmedQuery.length > 1) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceDark, RoundedCornerShape(14.dp))
+                    .clickable(enabled = !lookupBusy) {
+                        lookupBusy = true
+                        error = ""
+                        ApiClient.getPublicProfileByUsername(token, trimmedQuery) { result ->
+                            lookupBusy = false
+                            result.onSuccess { profile ->
+                                if (profile.id in excludeUserIds) {
+                                    error = "این کاربر از قبل عضو گروه است"
+                                } else {
+                                    if (extra.none { it.id == profile.id }) {
+                                        extra.add(
+                                            PickerEntry(
+                                                id = profile.id,
+                                                name = profile.displayName,
+                                                subtitle = profile.publicUsername
+                                                    ?.let { "@$it" } ?: "",
+                                                avatarUrl = profile.avatarUrl
+                                            )
+                                        )
+                                    }
+                                    if (!selectedIds.contains(profile.id)) {
+                                        selectedIds.add(profile.id)
+                                    }
+                                    query = ""
+                                }
+                            }
+                            result.onFailure {
+                                error = it.message ?: "کاربری پیدا نشد"
+                            }
+                        }
+                    }
+                    .padding(13.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                VText(
+                    if (lookupBusy) {
+                        if (activeLanguage == "en") "Searching…" else "در حال جست‌وجو…"
+                    } else if (activeLanguage == "en") {
+                        "Find and add $trimmedQuery"
+                    } else {
+                        "پیدا کردن و افزودن $trimmedQuery"
+                    },
+                    13,
+                    color = Accent,
+                    bold = true,
+                    translate = false
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        if (error.isNotBlank()) {
+            VText(error, 11, color = ErrorColor)
+            Spacer(Modifier.height(6.dp))
+        }
+
+        when {
+            permissionDenied -> {
+                Column(
+                    Modifier.fillMaxWidth().weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    VText("برای انتخاب از مخاطبین، دسترسی مخاطبین لازم است.", 13, color = Muted)
+                    Spacer(Modifier.height(12.dp))
+                    VButton("دادن دسترسی", Modifier.fillMaxWidth()) {
+                        permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                    }
+                }
+            }
+
+            loading && visible.isEmpty() -> {
+                Box(
+                    Modifier.fillMaxWidth().weight(1f),
+                    contentAlignment = Alignment.Center
+                ) { CircularProgressIndicator(color = Accent) }
+            }
+
+            visible.isEmpty() -> {
+                Box(
+                    Modifier.fillMaxWidth().weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VText(
+                        if (usernameMode) "نام کاربری را کامل بنویس و روی «پیدا کردن» بزن"
+                        else "مخاطب VYROای پیدا نشد",
+                        12,
+                        color = Muted
+                    )
+                }
+            }
+
+            else -> {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp)
+                ) {
+                    items(visible, key = { it.id }) { entry ->
+                        val checked = selectedIds.contains(entry.id)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(SurfaceDark, RoundedCornerShape(16.dp))
+                                .clickable {
+                                    if (checked) selectedIds.remove(entry.id)
+                                    else selectedIds.add(entry.id)
+                                }
+                                .padding(horizontal = 11.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { value ->
+                                    if (value && !selectedIds.contains(entry.id)) selectedIds.add(entry.id)
+                                    else if (!value) selectedIds.remove(entry.id)
+                                },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = Accent,
+                                    uncheckedColor = Muted
+                                )
+                            )
+                            ProfileAvatar(entry.avatarUrl, entry.name.take(1), 42)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                VText(entry.name, 13, bold = true, maxLines = 1, translate = false)
+                                if (entry.subtitle.isNotBlank()) {
+                                    Spacer(Modifier.height(3.dp))
+                                    VText(entry.subtitle, 10, color = Muted, maxLines = 1, translate = false)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** صفحه‌ی ساخت گروه: نام گروه + انتخاب اعضا از مخاطبین. */
+@Composable
+private fun CreateGroupScreen(
+    token: String,
+    onBack: () -> Unit,
+    onCreated: (Int) -> Unit
+) {
+    var title by remember { mutableStateOf("") }
+    val selected = remember { mutableStateListOf<Int>() }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(18.dp)
+    ) {
+        Header("گروه جدید", onBack)
+        Spacer(Modifier.height(16.dp))
+
+        VInput(title, { title = it; error = "" }, "نام گروه")
+        Spacer(Modifier.height(12.dp))
+
+        VText(
+            if (selected.isEmpty()) "اعضای گروه را از مخاطبین انتخاب کن"
+            else "${selected.size} عضو انتخاب\u200cشده",
+            12,
+            color = Muted
+        )
+        Spacer(Modifier.height(8.dp))
+
+        ContactPickerList(
+            token = token,
+            excludeUserIds = emptySet(),
+            selectedIds = selected,
+            modifier = Modifier.weight(1f)
+        )
+
+        if (error.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            VText(error, 12, color = ErrorColor)
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        VButton(
+            if (busy) "در حال ساخت..." else "ساخت گروه",
+            Modifier.fillMaxWidth()
+        ) {
+            if (busy) return@VButton
+            if (title.isBlank()) {
+                error = "نام گروه را وارد کن."
+            } else if (selected.isEmpty()) {
+                error = "حداقل یک عضو انتخاب کن."
+            } else {
+                busy = true
+                error = ""
+                ApiClient.createGroupByIds(token, title.trim(), selected.toList()) { result ->
+                    busy = false
+                    result.onSuccess { onCreated(it) }
+                    result.onFailure { error = it.message ?: "ساخت گروه ناموفق بود" }
+                }
+            }
+        }
+    }
+}
+
+/** پیش‌نمایش گروه و پیوستن با لینک دعوت. */
+@Composable
+private fun JoinGroupDialog(
+    token: String,
+    inviteToken: String,
+    onDismiss: () -> Unit,
+    onJoined: (Int) -> Unit
+) {
+    var preview by remember(inviteToken) { mutableStateOf<ApiClient.InvitePreview?>(null) }
+    var loading by remember(inviteToken) { mutableStateOf(true) }
+    var joining by remember(inviteToken) { mutableStateOf(false) }
+    var error by remember(inviteToken) { mutableStateOf("") }
+
+    LaunchedEffect(inviteToken, token) {
+        loading = true
+        error = ""
+        ApiClient.joinGroupByInvite(token, inviteToken, false) { result ->
+            loading = false
+            result.onSuccess { preview = it }
+            result.onFailure { error = it.message ?: "لینک دعوت معتبر نیست" }
+        }
+    }
+
+    Dialog(onDismissRequest = { if (!joining) onDismiss() }) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().widthIn(max = 300.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = SurfaceDark
+        ) {
+            Column(
+                Modifier.padding(20.dp).fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                val info = preview
+
+                when {
+                    loading -> {
+                        Spacer(Modifier.height(10.dp))
+                        CircularProgressIndicator(color = Accent)
+                        Spacer(Modifier.height(10.dp))
+                    }
+
+                    info == null -> {
+                        VText(error.ifBlank { "لینک دعوت معتبر نیست" }, 13, color = ErrorColor)
+                        Spacer(Modifier.height(12.dp))
+                        TextButton(onClick = onDismiss) { Text("بستن", color = Muted) }
+                    }
+
+                    else -> {
+                        ProfileAvatar(info.avatarUrl, info.title.take(1), 84)
+                        Spacer(Modifier.height(12.dp))
+                        VText(info.title, 18, bold = true, translate = false)
+                        Spacer(Modifier.height(4.dp))
+                        VText(
+                            if (activeLanguage == "en") "${info.memberCount} members"
+                            else "${info.memberCount} عضو",
+                            11,
+                            color = Muted
+                        )
+
+                        if (error.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            VText(error, 11, color = ErrorColor)
+                        }
+
+                        Spacer(Modifier.height(16.dp))
+
+                        VButton(
+                            when {
+                                joining -> "در حال انجام..."
+                                info.alreadyMember -> "باز کردن گروه"
+                                else -> "پیوستن به گروه"
+                            },
+                            Modifier.fillMaxWidth()
+                        ) {
+                            if (joining) return@VButton
+                            if (info.alreadyMember) {
+                                onJoined(info.chatId)
+                            } else {
+                                joining = true
+                                error = ""
+                                ApiClient.joinGroupByInvite(token, inviteToken, true) { result ->
+                                    joining = false
+                                    result.onSuccess { onJoined(it.chatId) }
+                                    result.onFailure { error = it.message ?: "پیوستن به گروه ناموفق بود" }
+                                }
+                            }
+                        }
+
+                        TextButton(
+                            enabled = !joining,
+                            onClick = onDismiss,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("انصراف", color = Muted) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** نمایش، کپی و ارسال لینک دعوت گروه (۱۰ روز اعتبار). */
+@Composable
+private fun InviteLinkDialog(
+    token: String,
+    chatId: Int,
+    groupTitle: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var invite by remember(chatId) { mutableStateOf<ApiClient.InviteLink?>(null) }
+    var loading by remember(chatId) { mutableStateOf(true) }
+    var error by remember(chatId) { mutableStateOf("") }
+
+    fun fetch(reset: Boolean) {
+        loading = true
+        error = ""
+        ApiClient.getGroupInvite(token, chatId, reset) { result ->
+            loading = false
+            result.onSuccess { invite = it }
+            result.onFailure { error = it.message ?: "ساخت لینک دعوت ناموفق بود" }
+        }
+    }
+
+    LaunchedEffect(chatId) { fetch(false) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().widthIn(max = 320.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = SurfaceDark
+        ) {
+            Column(Modifier.padding(18.dp)) {
+                VText("لینک دعوت گروه", 16, bold = true)
+                Spacer(Modifier.height(12.dp))
+
+                val link = invite
+                when {
+                    loading -> {
+                        Box(
+                            Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                            contentAlignment = Alignment.Center
+                        ) { CircularProgressIndicator(color = Accent) }
+                    }
+
+                    link == null -> {
+                        VText(error.ifBlank { "لینک در دسترس نیست" }, 12, color = ErrorColor)
+                        Spacer(Modifier.height(10.dp))
+                        VButton("تلاش دوباره", Modifier.fillMaxWidth()) { fetch(false) }
+                    }
+
+                    else -> {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(SurfaceLight, RoundedCornerShape(12.dp))
+                                .padding(12.dp)
+                        ) {
+                            VText(link.url, 12, color = LinkColor, translate = false)
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        val until = formatPresenceLastSeen(link.expiresAt) ?: link.expiresAt
+                        VText(
+                            if (activeLanguage == "en") "Valid until $until (10 days)"
+                            else "معتبر تا $until (۱۰ روز)",
+                            11,
+                            color = Muted,
+                            translate = false
+                        )
+
+                        if (error.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            VText(error, 11, color = ErrorColor)
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+
+                        VButton("ارسال لینک", Modifier.fillMaxWidth()) {
+                            val text = if (activeLanguage == "en") {
+                                "Join the group \"$groupTitle\" on VYRO Chat:\n${link.url}\n(Valid for 10 days)"
+                            } else {
+                                "برای پیوستن به گروه «$groupTitle» در VYRO Chat این لینک را باز کن:\n${link.url}\n(۱۰ روز اعتبار دارد)"
+                            }
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, text)
+                            }
+                            context.startActivity(Intent.createChooser(send, null))
+                        }
+
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            TextButton(onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                    as android.content.ClipboardManager
+                                clipboard.setPrimaryClip(
+                                    android.content.ClipData.newPlainText("VYRO invite", link.url)
+                                )
+                                Toast.makeText(
+                                    context,
+                                    localizedText("لینک کپی شد"),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }) { Text("کپی لینک", color = Accent) }
+
+                            TextButton(onClick = { fetch(true) }) {
+                                Text("ساخت لینک جدید", color = ErrorColor)
+                            }
+                        }
+                    }
+                }
+
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.End)
+                ) { Text("بستن", color = Muted) }
+            }
+        }
     }
 }
