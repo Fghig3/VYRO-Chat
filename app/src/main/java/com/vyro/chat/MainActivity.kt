@@ -1742,7 +1742,7 @@ private fun HomeScreen(
         }
     }
 }
-
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ChatListItem(
     chat: ApiClient.ChatInfo,
