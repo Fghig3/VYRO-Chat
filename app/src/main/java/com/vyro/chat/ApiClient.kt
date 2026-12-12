@@ -40,7 +40,8 @@ object ApiClient {
         val otherUserAvatarUrl: String? = null,
         val unreadCount: Int = 0,
         val otherUserIsOnline: Boolean? = null,
-        val otherUserLastSeen: String? = null
+        val otherUserLastSeen: String? = null,
+        val isSaved: Boolean = false
     )
 
     data class ChatMessage(
@@ -55,7 +56,13 @@ object ApiClient {
         val isEdited: Boolean,
         val isDeleted: Boolean,
         val createdAt: String,
-        val receiptStatus: String = "none"
+        val receiptStatus: String = "none",
+        val replySenderId: Int? = null,
+        val replySenderName: String? = null,
+        val replyType: String? = null,
+        val replyContent: String? = null,
+        val replyDeleted: Boolean = false,
+        val forwardedFromName: String? = null
     )
 
     data class UserProfile(
@@ -63,7 +70,8 @@ object ApiClient {
         val displayName: String,
         val phone: String?,
         val avatarUrl: String?,
-        val bio: String?
+        val bio: String?,
+        val publicUsername: String? = null
     )
 
     data class PublicUserProfile(
@@ -75,7 +83,23 @@ object ApiClient {
         val bio: String?,
         val isOnline: Boolean? = null,
         val lastSeen: String? = null,
-        val isBlockedByMe: Boolean = false
+        val isBlockedByMe: Boolean = false,
+        val publicUsername: String? = null
+    )
+
+    data class InviteLink(
+        val url: String,
+        val appLink: String,
+        val expiresAt: String
+    )
+
+    data class InvitePreview(
+        val chatId: Int,
+        val title: String,
+        val avatarUrl: String?,
+        val memberCount: Int,
+        val expiresAt: String?,
+        val alreadyMember: Boolean
     )
 
     data class SearchUser(
@@ -241,6 +265,7 @@ object ApiClient {
         phone: String,
         displayName: String,
         password: String,
+        publicUsername: String = "",
         callback: (Result<Boolean>) -> Unit
     ) {
         Thread {
@@ -249,6 +274,9 @@ object ApiClient {
                     put("phone", phone.trim())
                     put("display_name", displayName.trim())
                     put("password", password)
+                    if (publicUsername.isNotBlank()) {
+                        put("username", publicUsername.trim().removePrefix("@"))
+                    }
                 }
 
                 request(
@@ -391,19 +419,24 @@ object ApiClient {
                         ),
                         unreadCount = item.optInt("unread_count", 0).coerceAtLeast(0),
                         otherUserIsOnline = if (item.has("other_user_is_online") && !item.isNull("other_user_is_online")) item.optBoolean("other_user_is_online") else null,
-                        otherUserLastSeen = nullableString(item, "other_user_last_seen")
+                        otherUserLastSeen = nullableString(item, "other_user_last_seen"),
+                        isSaved = item.optInt("is_saved", 0) == 1
                     )
 
                     if (
                         chat.type != "private" ||
-                        chat.memberCount >= 2
+                        chat.memberCount >= 2 ||
+                        chat.isSaved
                     ) {
                         chats.add(chat)
                     }
                 }
 
+                // «پیام‌های ذخیره‌شده» همیشه اول فهرست (ترتیب بقیه حفظ می‌شود)
+                val ordered = chats.sortedByDescending { it.isSaved }
+
                 mainHandler.post {
-                    callback(Result.success(chats))
+                    callback(Result.success(ordered))
                 }
 
             } catch (e: Exception) {
@@ -478,7 +511,13 @@ object ApiClient {
                                 item.optInt("is_deleted") == 1,
 
                             createdAt = item.optString("created_at"),
-                            receiptStatus = item.optString("receipt_status", "none")
+                            receiptStatus = item.optString("receipt_status", "none"),
+                            replySenderId = nullableInt(item, "reply_sender_id"),
+                            replySenderName = nullableString(item, "reply_sender_name"),
+                            replyType = nullableString(item, "reply_type"),
+                            replyContent = nullableString(item, "reply_content"),
+                            replyDeleted = item.optInt("reply_deleted", 0) == 1,
+                            forwardedFromName = nullableString(item, "forwarded_from_name")
                         )
                     )
                 }
@@ -500,6 +539,7 @@ object ApiClient {
         token: String,
         chatId: Int,
         content: String,
+        replyTo: Int? = null,
         callback: (Result<Boolean>) -> Unit
     ) {
         Thread {
@@ -513,6 +553,7 @@ object ApiClient {
                 val body = JSONObject().apply {
                     put("chat_id", chatId)
                     put("content", content)
+                    if (replyTo != null && replyTo > 0) put("reply_to", replyTo)
                 }
 
                 request(
@@ -542,6 +583,7 @@ object ApiClient {
         mimeType: String,
         fileBytes: ByteArray,
         caption: String,
+        replyTo: Int? = null,
         callback: (Result<Boolean>) -> Unit
     ) {
         Thread {
@@ -573,7 +615,7 @@ object ApiClient {
                         "message_type" to messageType,
                         "content" to caption,
                         "file_name" to fileName
-                    )
+                    ) + (if (replyTo != null && replyTo > 0) mapOf("reply_to" to replyTo.toString()) else emptyMap())
                 )
 
                 mainHandler.post {
@@ -584,6 +626,64 @@ object ApiClient {
                 mainHandler.post {
                     callback(Result.failure(e))
                 }
+            }
+        }.start()
+    }
+
+    // ارسال پیام به یک یا چند گفتگوی دیگر (با/بدون نام فرستنده اصلی)
+    fun forwardMessage(
+        token: String,
+        messageId: Int,
+        chatIds: List<Int>,
+        showSender: Boolean,
+        callback: (Result<Int>) -> Unit
+    ) {
+        Thread {
+            try {
+                val ids = JSONArray()
+                chatIds.distinct().forEach { ids.put(it) }
+
+                val body = JSONObject()
+                    .put("message_id", messageId)
+                    .put("chat_ids", ids)
+                    .put("show_sender", showSender)
+
+                val json = request(BASE_URL + "forward_message.php", "POST", token, body)
+                val sent = json.optInt("sent", 0)
+
+                mainHandler.post { callback(Result.success(sent)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
+            }
+        }.start()
+    }
+
+    // پیام سیستمی گروه (مثل تلگرام): added | removed | left | joined | cancel_left
+    // خطا در این درخواست نباید عملیات اصلی را خراب کند، پس callback اختیاری است.
+    fun postGroupEvent(
+        token: String,
+        chatId: Int,
+        event: String,
+        userIds: List<Int> = emptyList(),
+        callback: (Result<Boolean>) -> Unit = {}
+    ) {
+        Thread {
+            try {
+                val body = JSONObject()
+                    .put("chat_id", chatId)
+                    .put("event", event)
+
+                if (userIds.isNotEmpty()) {
+                    val ids = JSONArray()
+                    userIds.distinct().forEach { ids.put(it) }
+                    body.put("user_ids", ids)
+                }
+
+                request(BASE_URL + "group_event.php", "POST", token, body)
+
+                mainHandler.post { callback(Result.success(true)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
             }
         }.start()
     }
@@ -945,7 +1045,8 @@ object ApiClient {
                     displayName = profile.optString("display_name"),
                     phone = nullableString(profile, "phone"),
                     avatarUrl = nullableString(profile, "avatar_url"),
-                    bio = nullableString(profile, "bio")
+                    bio = nullableString(profile, "bio"),
+                    publicUsername = nullableString(profile, "public_username")
                 )
 
                 mainHandler.post {
@@ -958,6 +1059,21 @@ object ApiClient {
                 }
             }
         }.start()
+    }
+
+    private fun parsePublicProfile(profile: JSONObject): PublicUserProfile {
+        return PublicUserProfile(
+            id = profile.optInt("id"),
+            username = "",
+            displayName = profile.optString("display_name"),
+            phone = nullableString(profile, "phone"),
+            avatarUrl = nullableString(profile, "avatar_url"),
+            bio = nullableString(profile, "bio"),
+            isOnline = if (profile.has("is_online") && !profile.isNull("is_online")) profile.optBoolean("is_online") else null,
+            lastSeen = nullableString(profile, "last_seen"),
+            isBlockedByMe = profile.optBoolean("is_blocked_by_me", false),
+            publicUsername = nullableString(profile, "public_username")
+        )
     }
 
     // دریافت پروفایل عمومی با شناسه کاربر
@@ -978,20 +1094,8 @@ object ApiClient {
                     token
                 )
 
-                val profile = json
-                    .getJSONObject("data")
-                    .getJSONObject("profile")
-
-                val result = PublicUserProfile(
-                    id = profile.optInt("id"),
-                    username = "",
-                    displayName = profile.optString("display_name"),
-                    phone = nullableString(profile, "phone"),
-                    avatarUrl = nullableString(profile, "avatar_url"),
-                    bio = nullableString(profile, "bio"),
-                    isOnline = if (profile.has("is_online") && !profile.isNull("is_online")) profile.optBoolean("is_online") else null,
-                    lastSeen = nullableString(profile, "last_seen"),
-                    isBlockedByMe = profile.optBoolean("is_blocked_by_me", false)
+                val result = parsePublicProfile(
+                    json.getJSONObject("data").getJSONObject("profile")
                 )
 
                 mainHandler.post {
@@ -1000,6 +1104,45 @@ object ApiClient {
             } catch (e: Exception) {
                 mainHandler.post {
                     callback(Result.failure(e))
+                }
+            }
+        }.start()
+    }
+
+    // دریافت پروفایل عمومی با نام کاربری (@id)
+    fun getPublicProfileByUsername(
+        token: String,
+        publicUsername: String,
+        callback: (Result<PublicUserProfile>) -> Unit
+    ) {
+        Thread {
+            try {
+                val clean = publicUsername.trim().removePrefix("@")
+                if (clean.isBlank()) {
+                    throw Exception("نام کاربری را وارد کن")
+                }
+
+                val json = request(
+                    BASE_URL + "get_public_profile.php?username=" +
+                        URLEncoder.encode(clean, "UTF-8"),
+                    "GET",
+                    token
+                )
+
+                val result = parsePublicProfile(
+                    json.getJSONObject("data").getJSONObject("profile")
+                )
+
+                mainHandler.post {
+                    callback(Result.success(result))
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    callback(Result.failure(Exception(
+                        if (e.message?.contains("not found", ignoreCase = true) == true)
+                            "کاربری با این نام کاربری پیدا نشد"
+                        else e.message ?: "جست‌وجوی کاربر ناموفق بود"
+                    )))
                 }
             }
         }.start()
@@ -1105,6 +1248,40 @@ object ApiClient {
                 val body = JSONObject().apply {
                     put("display_name", displayName.trim())
                     put("bio", bio.trim())
+                }
+
+                request(
+                    BASE_URL + "update_profile.php",
+                    "POST",
+                    token,
+                    body
+                )
+
+                mainHandler.post {
+                    callback(Result.success(true))
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    callback(Result.failure(e))
+                }
+            }
+        }.start()
+    }
+
+    // ویرایش نام نمایشی، بیو و نام کاربری عمومی (خالی = حذف نام کاربری)
+    fun updateProfileWithUsername(
+        token: String,
+        displayName: String,
+        bio: String,
+        publicUsername: String,
+        callback: (Result<Boolean>) -> Unit
+    ) {
+        Thread {
+            try {
+                val body = JSONObject().apply {
+                    put("display_name", displayName.trim())
+                    put("bio", bio.trim())
+                    put("username", publicUsername.trim().removePrefix("@"))
                 }
 
                 request(
@@ -1303,6 +1480,84 @@ object ApiClient {
                 mainHandler.post {
                     callback(Result.failure(e))
                 }
+            }
+        }.start()
+    }
+
+    // لینک دعوت گروه (۱۰ روز اعتبار). reset=true لینک قبلی را باطل و لینک تازه می‌سازد.
+    fun getGroupInvite(
+        token: String,
+        chatId: Int,
+        reset: Boolean = false,
+        callback: (Result<InviteLink>) -> Unit
+    ) {
+        Thread {
+            try {
+                val body = JSONObject()
+                    .put("chat_id", chatId)
+                    .put("action", if (reset) "reset_invite" else "create_invite")
+
+                val json = request(BASE_URL + "group_manage.php", "POST", token, body)
+                val invite = json.getJSONObject("invite")
+
+                val result = InviteLink(
+                    url = invite.getString("url"),
+                    appLink = invite.optString("app_link"),
+                    expiresAt = invite.optString("expires_at")
+                )
+
+                mainHandler.post { callback(Result.success(result)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
+            }
+        }.start()
+    }
+
+    // پیش‌نمایش یا پیوستن به گروه با توکن لینک دعوت
+    fun joinGroupByInvite(
+        token: String,
+        inviteToken: String,
+        join: Boolean,
+        callback: (Result<InvitePreview>) -> Unit
+    ) {
+        Thread {
+            try {
+                val body = JSONObject()
+                    .put("token", inviteToken)
+                    .put("action", if (join) "join" else "preview")
+
+                val json = request(BASE_URL + "join_group.php", "POST", token, body)
+                val group = json.getJSONObject("group")
+
+                val result = InvitePreview(
+                    chatId = group.optInt("chat_id"),
+                    title = group.optString("title"),
+                    avatarUrl = nullableString(group, "avatar_url"),
+                    memberCount = group.optInt("member_count"),
+                    expiresAt = nullableString(group, "expires_at"),
+                    alreadyMember = json.optBoolean("already_member", false)
+                )
+
+                mainHandler.post { callback(Result.success(result)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
+            }
+        }.start()
+    }
+
+    // حذف گفتگوی خصوصی از فهرست گفتگوهای حساب فعلی
+    fun deleteChat(
+        token: String,
+        chatId: Int,
+        callback: (Result<Boolean>) -> Unit
+    ) {
+        Thread {
+            try {
+                val body = JSONObject().put("chat_id", chatId)
+                request(BASE_URL + "delete_chat.php", "POST", token, body)
+                mainHandler.post { callback(Result.success(true)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
             }
         }.start()
     }

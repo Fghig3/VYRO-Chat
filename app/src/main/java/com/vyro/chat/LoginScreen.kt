@@ -30,6 +30,7 @@ private val LoginGreen = Color(0xFF36745C)
 private val LoginText = Color.White
 private val LoginMuted = Color(0xFFA5AEA9)
 private val LoginError = Color(0xFFFF7777)
+private val LoginUsernameRegex = Regex("^[A-Za-z][A-Za-z0-9_]{4,31}\$")
 
 @Composable
 fun LoginScreen(
@@ -39,6 +40,7 @@ fun LoginScreen(
 
     var phone by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
 
     var error by remember { mutableStateOf("") }
@@ -89,13 +91,22 @@ fun LoginScreen(
             return
         }
 
+        // نام کاربری اختیاری است؛ اگر نوشته شده باید معتبر باشد
+        val cleanUsername = username.trim().removePrefix("@")
+
+        if (cleanUsername.isNotEmpty() && !LoginUsernameRegex.matches(cleanUsername)) {
+            error = "نام کاربری باید ۵ تا ۳۲ نویسه، انگلیسی و بدون فاصله باشد و با حرف شروع شود."
+            return
+        }
+
         loading = true
         error = ""
 
         ApiClient.register(
             cleanPhone,
             cleanDisplayName,
-            password
+            password,
+            cleanUsername
         ) { result ->
 
             result.onSuccess {
@@ -190,6 +201,18 @@ fun LoginScreen(
                     error = ""
                 },
                 placeholder = "نام نمایشی",
+                keyboardType = KeyboardType.Text
+            )
+
+            Spacer(modifier = Modifier.height(13.dp))
+
+            LoginInput(
+                value = username,
+                onValueChange = {
+                    username = it.replace(" ", "")
+                    error = ""
+                },
+                placeholder = "نام کاربری (اختیاری)",
                 keyboardType = KeyboardType.Text
             )
 
