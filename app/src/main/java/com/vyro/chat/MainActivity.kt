@@ -322,8 +322,10 @@ private fun saveBytesToDownloads(
  * تابعی برمی‌گرداند که (نام، نوع، منبع بایت‌ها) را در Downloads ذخیره می‌کند.
  * در اندروید ۸ و ۹ اگر مجوز حافظه نباشد، اول مجوز را می‌پرسد.
  */
+private typealias DownloadSource = suspend () -> ByteArray?
+
 @Composable
-private fun rememberDownloadSaver(): (String, String, suspend () -> ByteArray?) -> Unit {
+private fun rememberDownloadSaver(): (String, String, DownloadSource) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -346,7 +348,7 @@ private fun rememberDownloadSaver(): (String, String, suspend () -> ByteArray?) 
     }
 
     return remember(context) {
-        { name: String, mime: String, source: (suspend () -> ByteArray?) ->
+        { name: String, mime: String, source: DownloadSource ->
             val run: () -> Unit = {
                 scope.launch {
                     val ok = withContext(Dispatchers.IO) {
@@ -355,6 +357,7 @@ private fun rememberDownloadSaver(): (String, String, suspend () -> ByteArray?) 
                         } catch (_: Exception) {
                             null
                         }
+
                         bytes != null && bytes.isNotEmpty() &&
                             saveBytesToDownloads(context, name, mime, bytes)
                     }
@@ -362,7 +365,8 @@ private fun rememberDownloadSaver(): (String, String, suspend () -> ByteArray?) 
                     Toast.makeText(
                         context,
                         localizedText(
-                            if (ok) "در دانلودها ذخیره شد" else "ذخیره‌سازی ناموفق بود"
+                            if (ok) "در دانلودها ذخیره شد"
+                            else "ذخیره‌سازی ناموفق بود"
                         ),
                         Toast.LENGTH_SHORT
                     ).show()
@@ -378,7 +382,9 @@ private fun rememberDownloadSaver(): (String, String, suspend () -> ByteArray?) 
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
                 pending = run
-                permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                permissionLauncher.launch(
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                )
             } else {
                 run()
             }
