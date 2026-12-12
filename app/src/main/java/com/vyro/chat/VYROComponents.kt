@@ -673,3 +673,32 @@ private fun Avatar(initial: String, size: Int) {
         Text(initial, color = Color.White, fontSize = (size / 2.5f).sp, fontWeight = FontWeight.Bold)
     }
 }
+
+
+// جهت اولین حرف قوی متن: true = راست‌به‌چپ، false = چپ‌به‌راست، null = نامشخص
+internal fun isRtlText(value: String): Boolean? {
+    for (ch in value) {
+        when (Character.getDirectionality(ch)) {
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT,
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return true
+
+            Character.DIRECTIONALITY_LEFT_TO_RIGHT -> return false
+            else -> {}
+        }
+    }
+    return null
+}
+
+// جای قرارگرفتن متن داخل فیلد: متن انگلیسی به لبه‌ی چپ، متن فارسی به لبه‌ی راست می‌چسبد
+@androidx.compose.runtime.Composable
+internal fun fieldAlign(value: String): androidx.compose.ui.Alignment {
+    val layoutRtl = androidx.compose.ui.platform.LocalLayoutDirection.current ==
+        androidx.compose.ui.unit.LayoutDirection.Rtl
+    val textRtl = isRtlText(value) ?: layoutRtl
+
+    return if (textRtl == layoutRtl) {
+        androidx.compose.ui.Alignment.CenterStart
+    } else {
+        androidx.compose.ui.Alignment.CenterEnd
+    }
+}

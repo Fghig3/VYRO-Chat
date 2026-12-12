@@ -380,7 +380,7 @@ private fun LoginInput(
         decorationBox = { innerTextField ->
             Box(
                 modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.CenterStart
+                contentAlignment = fieldAlign(value)
             ) {
                 if (value.isEmpty()) {
                     Text(

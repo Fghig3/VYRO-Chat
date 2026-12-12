@@ -87,7 +87,6 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -122,7 +121,6 @@ private val YekanFontFamily = FontFamily(
 private fun Modifier.vCard(radius: androidx.compose.ui.unit.Dp = 20.dp, fill: Color = SurfaceDark): Modifier {
     val shape = RoundedCornerShape(radius)
     return this
-        .animateContentSize()
         .clip(shape)
         .background(fill, shape)
         .border(1.dp, Hairline, shape)
@@ -383,46 +381,44 @@ private fun rememberDownloadSaver(): (String, String, suspend () -> ByteArray?) 
         }
     }
 
-    return remember(context, scope, permissionLauncher) {
-        val saver: (String, String, suspend () -> ByteArray?) -> Unit =
-            { name, mime, source ->
-                val run: () -> Unit = {
-                    scope.launch {
-                        val ok = withContext(Dispatchers.IO) {
-                            val bytes = try {
-                                source()
-                            } catch (_: Exception) {
-                                null
-                            }
-                            bytes != null && bytes.isNotEmpty() &&
-                                saveBytesToDownloads(context, name, mime, bytes)
+    return remember(context) {
+        { name: String, mime: String, source: (suspend () -> ByteArray?) ->
+            val run: () -> Unit = {
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        val bytes = try {
+                            source()
+                        } catch (_: Exception) {
+                            null
                         }
-
-                        Toast.makeText(
-                            context,
-                            localizedText(
-                                if (ok) "در دانلودها ذخیره شد" else "ذخیره‌سازی ناموفق بود"
-                            ),
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        bytes != null && bytes.isNotEmpty() &&
+                            saveBytesToDownloads(context, name, mime, bytes)
                     }
-                    Unit
-                }
 
-                if (
-                    android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q &&
-                    ContextCompat.checkSelfPermission(
+                    Toast.makeText(
                         context,
-                        Manifest.permission.WRITE_EXTERNAL_STORAGE
-                    ) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    pending = run
-                    permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                } else {
-                    run()
+                        localizedText(
+                            if (ok) "در دانلودها ذخیره شد" else "ذخیره‌سازی ناموفق بود"
+                        ),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
+                Unit
             }
-        saver
+
+            if (
+                android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                pending = run
+                permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            } else {
+                run()
+            }
+        }
     }
 }
 
@@ -443,16 +439,17 @@ private fun leaveGroupWithNotice(
 
 private enum class VI {
     Send, Mic, Clip, Photo, Video, File, Play, Pause, Close, Download,
-    Stop, Trash, Check, DoubleCheck, Back, Chats, Contacts, Store, Settings
+    Stop, Trash, Check, DoubleCheck, Back, Chats, Contacts, Store, Settings, Bookmark
 }
 
 // mode: 0 = فقط خط، 1 = توپر، 2 = پرشدگی ملایم + خط
 private class IconSpec(val d: String, val mode: Int = 0)
 
 private val iconSpecs: Map<VI, List<IconSpec>> = mapOf(
+    // هواپیمای کاغذی صاف: نوک دقیقاً روبه‌روی راست (در فارسی آینه می‌شود و روبه چپ است)
     VI.Send to listOf(
-        IconSpec("M22 2l-7 20-4-9-9-4 20-7z", 2),
-        IconSpec("M22 2L11 13")
+        IconSpec("M22 12L3 4l3.5 8L3 20z", 2),
+        IconSpec("M22 12H6.5")
     ),
     VI.Mic to listOf(
         IconSpec("M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z", 2),
@@ -496,6 +493,7 @@ private val iconSpecs: Map<VI, List<IconSpec>> = mapOf(
         IconSpec("M11 16l1.5 1.5L22 7")
     ),
     VI.Back to listOf(IconSpec("M15 18l-6-6 6-6")),
+    VI.Bookmark to listOf(IconSpec("M9 3h6a4 4 0 0 1 4 4v14l-7-5-7 5V7a4 4 0 0 1 4-4z")),
     VI.Chats to listOf(
         IconSpec("M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z", 2)
     ),
@@ -541,7 +539,7 @@ private fun VIcon(
     ) {
         val unit = this.size.width / 24f
 
-        withTransform({
+        androidx.compose.ui.graphics.drawscope.withTransform({
             scale(unit, unit, Offset.Zero)
         }) {
             paths.forEach { (spec, path) ->
@@ -1276,6 +1274,49 @@ private data class DeviceContact(
     val normalizedPhone: String?
 )
 
+/** کش مشترک مخاطبین: نتیجه‌ی خواندن دفترچه تلفن و تطبیق با VYRO تا ۱۰ دقیقه معتبر است. */
+private object ContactsCache {
+    private const val TTL_MS = 10 * 60 * 1000L
+
+    @Volatile var token: String = ""
+    @Volatile var contacts: List<DeviceContact> = emptyList()
+    @Volatile var matched: Map<String, ApiClient.SearchUser> = emptyMap()
+    @Volatile var syncedAt: Long = 0L
+
+    fun has(forToken: String): Boolean =
+        token == forToken && syncedAt > 0L
+
+    fun isFresh(forToken: String): Boolean =
+        has(forToken) && android.os.SystemClock.elapsedRealtime() - syncedAt < TTL_MS
+
+    fun store(forToken: String, list: List<DeviceContact>, users: Map<String, ApiClient.SearchUser>) {
+        token = forToken
+        contacts = list
+        matched = users
+        syncedAt = android.os.SystemClock.elapsedRealtime()
+    }
+
+    fun clear() {
+        token = ""
+        contacts = emptyList()
+        matched = emptyMap()
+        syncedAt = 0L
+    }
+}
+
+/** اولین حرف قوی متن لاتین است؟ (برای چپ‌چین کردن پیام‌های انگلیسی) */
+private fun isLtrText(text: String): Boolean {
+    for (ch in text) {
+        when (Character.getDirectionality(ch)) {
+            Character.DIRECTIONALITY_LEFT_TO_RIGHT -> return true
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT,
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return false
+            else -> {}
+        }
+    }
+    return false
+}
+
 private fun normalizePhoneForMatching(raw: String): String? {
     val converted = buildString {
         raw.forEach { char ->
@@ -1330,6 +1371,16 @@ private fun refreshLocalContactNames(context: Context, token: String) {
                 }.toMap()
 
                 LocalContactNames.update(context, namesByUserId)
+
+                ContactsCache.store(
+                    token,
+                    localContacts,
+                    users.mapNotNull { user ->
+                        user.matchedPhone
+                            ?.let { normalizePhoneForMatching(it) }
+                            ?.let { normalized -> normalized to user }
+                    }.toMap()
+                )
             }
         }
     }.start()
@@ -1864,6 +1915,7 @@ private fun Text(
 private object PresenceTracker {
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     @Volatile var token: String = ""
+    @Volatile var visible: Boolean = true
     private var running = false
 
     private val tick = object : Runnable {
@@ -1879,12 +1931,14 @@ private object PresenceTracker {
     }
 
     fun start() {
+        visible = true
         if (running) return
         running = true
         handler.post(tick)
     }
 
     fun stop() {
+        visible = false
         if (!running) return
         running = false
         handler.removeCallbacks(tick)
@@ -1930,25 +1984,9 @@ class MainActivity : ComponentActivity() {
                     onBackground = Color.White,
                     onSurface = Color.White
                 ),
-                typography = androidx.compose.material3.Typography().let { t ->
-                    t.copy(
-                        displayLarge = t.displayLarge.copy(fontFamily = YekanFontFamily),
-                        displayMedium = t.displayMedium.copy(fontFamily = YekanFontFamily),
-                        displaySmall = t.displaySmall.copy(fontFamily = YekanFontFamily),
-                        headlineLarge = t.headlineLarge.copy(fontFamily = YekanFontFamily),
-                        headlineMedium = t.headlineMedium.copy(fontFamily = YekanFontFamily),
-                        headlineSmall = t.headlineSmall.copy(fontFamily = YekanFontFamily),
-                        titleLarge = t.titleLarge.copy(fontFamily = YekanFontFamily),
-                        titleMedium = t.titleMedium.copy(fontFamily = YekanFontFamily),
-                        titleSmall = t.titleSmall.copy(fontFamily = YekanFontFamily),
-                        bodyLarge = t.bodyLarge.copy(fontFamily = YekanFontFamily),
-                        bodyMedium = t.bodyMedium.copy(fontFamily = YekanFontFamily),
-                        bodySmall = t.bodySmall.copy(fontFamily = YekanFontFamily),
-                        labelLarge = t.labelLarge.copy(fontFamily = YekanFontFamily),
-                        labelMedium = t.labelMedium.copy(fontFamily = YekanFontFamily),
-                        labelSmall = t.labelSmall.copy(fontFamily = YekanFontFamily)
-                    )
-                }
+                typography = androidx.compose.material3.Typography(
+                    defaultFontFamily = YekanFontFamily
+                )
             ) {
                 VYROApp()
             }
@@ -2073,6 +2111,7 @@ fun VYROApp() {
 
         // نام مخاطبین ذخیره‌شده‌ی این حساب نباید برای حساب بعدی نمایش داده شود
         LocalContactNames.update(context, emptyMap())
+        ContactsCache.clear()
 
         token = ""
         userId = 0
@@ -2098,8 +2137,11 @@ fun VYROApp() {
             loadingChats = false
 
             result.onSuccess { serverChats ->
-                chats.clear()
-                chats.addAll(serverChats)
+                // فقط وقتی چیزی تغییر کرده لیست عوض می‌شود (جلوگیری از لگ و چشمک)
+                if (serverChats != chats.toList()) {
+                    chats.clear()
+                    chats.addAll(serverChats)
+                }
             }
 
             result.onFailure {
@@ -2223,7 +2265,7 @@ fun VYROApp() {
             refreshChats()
             while (true) {
                 delay(5000)
-                refreshChats()
+                if (PresenceTracker.visible) refreshChats()
             }
         }
     }
@@ -2852,7 +2894,6 @@ private fun ChatListItem(
     Row(
         Modifier
             .fillMaxWidth()
-            .animateContentSize()
             .then(
                 if (chat.type == "group") {
                     Modifier
@@ -3004,7 +3045,6 @@ private fun BottomNavigation(
             Box(
                 Modifier
                     .weight(1f)
-                    .animateContentSize()
                     .clip(RoundedCornerShape(40.dp))
                     .background(
                         if (currentPage == page) {
@@ -4016,7 +4056,7 @@ private fun AttachmentPreviewDialog(
                     fontSize = 14.sp
                 ),
                 decorationBox = { inner ->
-                    Box {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = fieldAlign(caption)) {
                         if (caption.isEmpty()) {
                             Text(
                                 localizedText("افزودن کپشن..."),
@@ -4531,7 +4571,7 @@ private fun ChatScreen(
     LaunchedEffect(chat.id) {
         while (true) {
             delay(4000)
-            loadMessages()
+            if (PresenceTracker.visible) loadMessages()
         }
     }
 
@@ -5205,7 +5245,7 @@ private fun ChatScreen(
                             textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Start,color = Color.White, fontSize = 13.sp),
                     decorationBox = { inner ->
-                        Box {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = fieldAlign(searchQuery)) {
                             if (searchQuery.isEmpty()) Text("جست‌وجوی متن پیام...", color = Muted, fontSize = 12.sp)
                             inner()
                         }
@@ -5393,7 +5433,7 @@ private fun ChatScreen(
                                 .clickable(enabled = !sending) { sendTextMessage() },
                             contentAlignment = Alignment.Center
                         ) {
-                            VIcon(VI.Send, 23.dp, Color.White, 2f)
+                            VIcon(VI.Send, 24.dp, Color.White, 2f, mirror = activeLanguage == "fa")
                         }
                     } else {
                         VoiceMicButton(
@@ -5505,7 +5545,7 @@ private fun ChatScreen(
                         fontSize = chatTextSize(14).sp
                     ),
                     decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.CenterStart) {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = fieldAlign(input)) {
                             if (input.isEmpty()) {
                                 VText(
                                     "پیامت رو بنویس...",
@@ -5656,7 +5696,6 @@ private fun MessageBubble(
 
         Column(
             Modifier
-                .animateContentSize()
                 .widthIn(max = 290.dp)
                 .wrapContentWidth()
                 .background(
@@ -5847,18 +5886,34 @@ private fun MessageBubble(
                         message.messageType != "video" &&
                         hasMessageLinks(shownText)
 
+                    // پیام انگلیسی: متن و بلوک متن به لبه‌ی چپ می‌چسبد (در چیدمان فارسی)
+                    val ltrText = !message.isDeleted && isLtrText(shownText)
+                    val rtlUi = LocalLayoutDirection.current == LayoutDirection.Rtl
+                    val bodyModifier = if (ltrText && rtlUi) Modifier.align(Alignment.End) else Modifier
+
                     if (hasLinks) {
                         androidx.compose.material3.Text(
                             text = buildLinkedMessage(shownText, onMention, onInvite),
+                            modifier = bodyModifier,
                             color = Color.White,
-                            fontSize = chatTextSize(14).sp
+                            fontSize = chatTextSize(14).sp,
+                            textAlign = if (ltrText) androidx.compose.ui.text.style.TextAlign.Left else androidx.compose.ui.text.style.TextAlign.Unspecified,
+                            style = if (ltrText) {
+                                androidx.compose.material3.LocalTextStyle.current.copy(
+                                    textDirection = androidx.compose.ui.text.style.TextDirection.Ltr
+                                )
+                            } else {
+                                androidx.compose.material3.LocalTextStyle.current
+                            }
                         )
                     } else {
                         VText(
                             shownText,
                             chatTextSize(14),
+                            modifier = bodyModifier,
                             color = Color.White,
-                            translate = false
+                            translate = false,
+                            forceLtr = ltrText
                         )
                     }
                 }
@@ -5910,8 +5965,13 @@ private fun ContactsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val contacts = remember { mutableStateListOf<DeviceContact>() }
-    var matchedUsers by remember { mutableStateOf<Map<String, ApiClient.SearchUser>>(emptyMap()) }
+    val cacheReady = ContactsCache.has(token)
+    var contacts by remember(token) {
+        mutableStateOf(if (cacheReady) ContactsCache.contacts else emptyList<DeviceContact>())
+    }
+    var matchedUsers by remember(token) {
+        mutableStateOf<Map<String, ApiClient.SearchUser>>(if (cacheReady) ContactsCache.matched else emptyMap())
+    }
     var query by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var syncing by remember { mutableStateOf(false) }
@@ -5923,10 +5983,12 @@ private fun ContactsScreen(
     var creatingGroup by remember { mutableStateOf(false) }
     val contactsListState = rememberLazyListState()
 
-    fun syncContacts() {
+    fun syncContacts(force: Boolean = true) {
         if (syncing || token.isBlank()) return
+        if (!force && ContactsCache.isFresh(token)) return
         syncing = true
-        loading = true
+        // اگر لیست آماده است فقط در پس‌زمینه به‌روز می‌شود (بدون چرخنده و بدون پرش)
+        loading = contacts.isEmpty()
         error = ""
 
         scope.launch {
@@ -5934,13 +5996,13 @@ private fun ContactsScreen(
                 readDeviceContacts(context)
             }
 
-            contacts.clear()
-            contacts.addAll(localContacts)
+            if (localContacts != contacts) contacts = localContacts
 
             val matchablePhones = localContacts.mapNotNull { it.normalizedPhone }.distinct()
 
             if (matchablePhones.isEmpty()) {
                 matchedUsers = emptyMap()
+                ContactsCache.store(token, localContacts, emptyMap())
                 LocalContactNames.update(context, emptyMap())
                 syncing = false
                 loading = false
@@ -5969,11 +6031,14 @@ private fun ContactsScreen(
 
                     LocalContactNames.update(context, namesByUserId)
 
-                    matchedUsers = users.mapNotNull { user ->
+                    val newMatched = users.mapNotNull { user ->
                         user.matchedPhone
                             ?.let { normalizePhoneForMatching(it) }
                             ?.let { normalized -> normalized to user }
                     }.toMap()
+
+                    if (newMatched != matchedUsers) matchedUsers = newMatched
+                    ContactsCache.store(token, localContacts, newMatched)
                 }
 
                 result.onFailure {
@@ -5997,26 +6062,31 @@ private fun ContactsScreen(
         ) == PackageManager.PERMISSION_GRANTED
 
         if (granted) {
-            syncContacts()
+            syncContacts(force = false)
         } else {
             permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
         }
     }
 
-    // وقتی نتیجه‌ی تطبیق می‌رسد یا جست‌وجو عوض می‌شود، لیست از بالا شروع شود
-    LaunchedEffect(matchedUsers, query) {
+    // فقط وقتی جست‌وجو عوض می‌شود لیست از بالا شروع شود (نه با هر به‌روزرسانی پس‌زمینه)
+    LaunchedEffect(query) {
         contactsListState.scrollToItem(0)
     }
 
-    val filteredContacts = contacts.filter { contact ->
-        query.isBlank() ||
-            contact.name.contains(query, ignoreCase = true) ||
-            contact.phone.contains(query, ignoreCase = true) ||
-            (contact.normalizedPhone?.contains(query, ignoreCase = true) == true)
+    // فیلتر و مرتب‌سازی فقط وقتی ورودی‌ها عوض شوند محاسبه می‌شود
+    val filteredContacts = remember(contacts, query) {
+        contacts.filter { contact ->
+            query.isBlank() ||
+                contact.name.contains(query, ignoreCase = true) ||
+                contact.phone.contains(query, ignoreCase = true) ||
+                (contact.normalizedPhone?.contains(query, ignoreCase = true) == true)
+        }
     }
 
-    val orderedContacts = filteredContacts.sortedBy { contact ->
-        if (contact.normalizedPhone?.let { matchedUsers.containsKey(it) } == true) 0 else 1
+    val orderedContacts = remember(filteredContacts, matchedUsers) {
+        filteredContacts.sortedBy { contact ->
+            if (contact.normalizedPhone?.let { matchedUsers.containsKey(it) } == true) 0 else 1
+        }
     }
 
     if (showGroupDialog) {
@@ -6488,7 +6558,7 @@ private fun GroupInputField(
             fontFamily = YekanFontFamily
         ),
         decorationBox = { inner ->
-            Box {
+            Box(Modifier.fillMaxWidth(), contentAlignment = fieldAlign(value)) {
                 if (value.isEmpty()) {
                     Text(
                         localizedText(hint),
@@ -8057,14 +8127,16 @@ private fun ProfileAvatar(
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
+            val imageBitmap = remember(bitmap) { bitmap!!.asImageBitmap() }
             Image(
-                bitmap = bitmap!!.asImageBitmap(),
+                bitmap = imageBitmap,
                 contentDescription = "عکس پروفایل",
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
                     .background(OtherMessageColor, CircleShape),
-                contentScale = ContentScale.Crop
+                contentScale = ContentScale.Crop,
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
             )
         } else {
             VText(
@@ -8245,7 +8317,6 @@ private fun Header(
     onBack: () -> Unit
 ) {
     Row(
-        modifier = Modifier.animateContentSize(),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -8302,13 +8373,22 @@ private fun VText(
     color: Color = Color.White,
     bold: Boolean = false,
     maxLines: Int = Int.MAX_VALUE,
-    translate: Boolean = true
+    translate: Boolean = true,
+    forceLtr: Boolean = false
 ) {
     androidx.compose.material3.Text(
         text = if (translate) localizedText(text) else text,
         modifier = modifier,
         color = color,
         fontSize = size.sp,
+        textAlign = if (forceLtr) androidx.compose.ui.text.style.TextAlign.Left else androidx.compose.ui.text.style.TextAlign.Unspecified,
+        style = if (forceLtr) {
+            androidx.compose.material3.LocalTextStyle.current.copy(
+                textDirection = androidx.compose.ui.text.style.TextDirection.Ltr
+            )
+        } else {
+            androidx.compose.material3.LocalTextStyle.current
+        },
         fontWeight = if (bold) {
             FontWeight.Bold
         } else {
@@ -8344,7 +8424,7 @@ private fun VInput(
             fontFamily = YekanFontFamily
         ),
         decorationBox = { inner ->
-            Box {
+            Box(Modifier.fillMaxWidth(), contentAlignment = fieldAlign(value)) {
                 if (value.isEmpty()) {
                     VText(localizedText(hint), 13, color = Muted)
                 }
@@ -9039,13 +9119,11 @@ private fun SavedMessagesAvatar(size: Int) {
             .border(1.dp, Color(0xFF6D9A82).copy(alpha = 0.42f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.saved_messages_avatar),
-            contentDescription = localizedText("پیام‌های ذخیره‌شده"),
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding((size * 0.19f).dp)
+        VIcon(
+            VI.Bookmark,
+            (size * 0.52f).dp,
+            Color.White,
+            1.9f
         )
     }
 }
