@@ -1,6 +1,8 @@
 package com.vyro.chat
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -139,7 +141,11 @@ fun LoginScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(LoginBackground)
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(Color(0xFF0E1A15), LoginBackground)
+                )
+            )
             .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 26.dp)
@@ -260,9 +266,11 @@ fun LoginScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(54.dp)
+                .clip(RoundedCornerShape(18.dp))
                 .background(
-                    LoginGreen,
-                    RoundedCornerShape(16.dp)
+                    androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        listOf(Color(0xFF3F8A6D), Color(0xFF2D6451))
+                    )
                 )
                 .clickable(
                     enabled = !loading
@@ -350,8 +358,9 @@ private fun LoginInput(
             .height(56.dp)
             .background(
                 LoginSurface,
-                RoundedCornerShape(15.dp)
+                RoundedCornerShape(18.dp)
             )
+            .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(18.dp))
             .padding(horizontal = 17.dp),
         singleLine = true,
         textStyle = TextStyle(

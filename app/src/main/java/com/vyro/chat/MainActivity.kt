@@ -22,6 +22,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -58,6 +66,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -84,17 +94,35 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 
-private val Background = Color(0xFF080A09)
-private val SurfaceDark = Color(0xFF14251E)
-private val SurfaceLight = Color(0xFF1B2B23)
-private val Muted = Color(0xFFA5AEA9)
-private val Accent = Color(0xFF36745C)
-private val OwnMessageColor = Color(0xFF285B4A)
-private val OtherMessageColor = Color(0xFF202B25)
+private val Background = Color(0xFF070A08)
+private val SurfaceDark = Color(0xFF111914)
+private val SurfaceLight = Color(0xFF19231D)
+private val Muted = Color(0xFFA6B0A9)
+private val Accent = Color(0xFF477B63)
+private val AccentDeep = Color(0xFF244B3B)
+private val Hairline = Color.White.copy(alpha = 0.075f)
+
+private val YekanFontFamily = FontFamily(
+    Font(R.font.yekan_newface_light, FontWeight.Normal),
+    Font(R.font.yekan_newface_bold, FontWeight.Bold)
+)
+
+
+// کارت یکپارچه‌ی VYRO: گوشه‌ی گرد، پر، و حاشیه‌ی نازک
+private fun Modifier.vCard(radius: androidx.compose.ui.unit.Dp = 20.dp, fill: Color = SurfaceDark): Modifier {
+    val shape = RoundedCornerShape(radius)
+    return this
+        .animateContentSize()
+        .clip(shape)
+        .background(fill, shape)
+        .border(1.dp, Hairline, shape)
+}
+private val OwnMessageColor = Color(0xFF244B3B)
+private val OtherMessageColor = Color(0xFF17211B)
 private val ErrorColor = Color(0xFFFF7777)
 private val OnlineGreen = Color(0xFF3DDC84)
-private val GroupTint = Color(0xFF12292F)
-private val GroupAccent = Color(0xFF3B8EA0)
+private val GroupTint = Color(0xFF142019)
+private val GroupAccent = Color(0xFF527A64)
 
 private fun createSquareCropIntent(context: Context, source: Uri): Intent {
     val destination = Uri.fromFile(
@@ -322,10 +350,8 @@ private fun saveBytesToDownloads(
  * تابعی برمی‌گرداند که (نام، نوع، منبع بایت‌ها) را در Downloads ذخیره می‌کند.
  * در اندروید ۸ و ۹ اگر مجوز حافظه نباشد، اول مجوز را می‌پرسد.
  */
-private typealias DownloadSource = suspend () -> ByteArray?
-
 @Composable
-private fun rememberDownloadSaver(): (String, String, DownloadSource) -> Unit {
+private fun rememberDownloadSaver(): (String, String, suspend () -> ByteArray?) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -348,7 +374,7 @@ private fun rememberDownloadSaver(): (String, String, DownloadSource) -> Unit {
     }
 
     return remember(context) {
-        { name: String, mime: String, source: DownloadSource ->
+        { name: String, mime: String, source: (suspend () -> ByteArray?) ->
             val run: () -> Unit = {
                 scope.launch {
                     val ok = withContext(Dispatchers.IO) {
@@ -357,7 +383,6 @@ private fun rememberDownloadSaver(): (String, String, DownloadSource) -> Unit {
                         } catch (_: Exception) {
                             null
                         }
-
                         bytes != null && bytes.isNotEmpty() &&
                             saveBytesToDownloads(context, name, mime, bytes)
                     }
@@ -365,8 +390,7 @@ private fun rememberDownloadSaver(): (String, String, DownloadSource) -> Unit {
                     Toast.makeText(
                         context,
                         localizedText(
-                            if (ok) "در دانلودها ذخیره شد"
-                            else "ذخیره‌سازی ناموفق بود"
+                            if (ok) "در دانلودها ذخیره شد" else "ذخیره‌سازی ناموفق بود"
                         ),
                         Toast.LENGTH_SHORT
                     ).show()
@@ -382,9 +406,7 @@ private fun rememberDownloadSaver(): (String, String, DownloadSource) -> Unit {
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
                 pending = run
-                permissionLauncher.launch(
-                    Manifest.permission.WRITE_EXTERNAL_STORAGE
-                )
+                permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             } else {
                 run()
             }
@@ -1108,7 +1130,7 @@ private fun Text(
         softWrap = softWrap,
         maxLines = maxLines,
         minLines = minLines,
-        style = style
+        style = style.copy(fontFamily = style.fontFamily.takeUnless { it == androidx.compose.ui.text.font.FontFamily.Default } ?: YekanFontFamily)
     )
 }
 
@@ -1184,6 +1206,9 @@ class MainActivity : ComponentActivity() {
                     onPrimary = Color.White,
                     onBackground = Color.White,
                     onSurface = Color.White
+                ),
+                typography = androidx.compose.material3.Typography(
+                    defaultFontFamily = YekanFontFamily
                 )
             ) {
                 VYROApp()
@@ -1470,10 +1495,14 @@ fun VYROApp() {
     Surface(
         modifier = Modifier
             .fillMaxSize()
-            .background(Background)
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(Color(0xFF101A13), Background)
+                )
+            )
             .statusBarsPadding()
             .navigationBarsPadding(),
-        color = Background
+        color = Color.Transparent
     ) {
         when {
             token.isBlank() -> {
@@ -1614,7 +1643,15 @@ fun VYROApp() {
                             .weight(1f)
                             .fillMaxWidth()
                     ) {
-                        when (currentPage) {
+                        AnimatedContent(
+                            targetState = currentPage,
+                            transitionSpec = {
+                                (fadeIn(tween(190)) + slideInHorizontally(tween(190)) { it / 18 }) togetherWith
+                                    (fadeOut(tween(130)) + slideOutHorizontally(tween(130)) { -it / 24 })
+                            },
+                            label = "vyro-main-page-transition"
+                        ) { page ->
+                        when (page) {
                             "مخاطبین" -> {
                                 ContactsScreen(
                                     token = token,
@@ -1724,6 +1761,7 @@ fun VYROApp() {
                                 )
                             }
                         }
+                        }
                     }
 
                     BottomNavigation(
@@ -1799,7 +1837,7 @@ private fun HomeScreen(
                 DropdownMenu(
                     expanded = plusMenuOpen,
                     onDismissRequest = { plusMenuOpen = false },
-                    modifier = Modifier.background(SurfaceDark)
+                    modifier = Modifier.vCard(16.dp)
                 ) {
                     DropdownMenuItem(
                         text = { Text("گروه جدید", color = Color.White) },
@@ -1831,6 +1869,7 @@ private fun HomeScreen(
                 AlertDialog(
                     onDismissRequest = { actionChat = null },
                     containerColor = SurfaceDark,
+            shape = RoundedCornerShape(24.dp),
                     title = { Text(actionTitle, color = Color.White) },
                     text = {
                         Text(
@@ -1886,7 +1925,7 @@ private fun HomeScreen(
 
         VText(
             "گفتگوها",
-            25,
+            28,
             bold = true
         )
 
@@ -1981,8 +2020,8 @@ private fun HomeScreen(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(9.dp),
-                    contentPadding = PaddingValues(bottom = 12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 14.dp)
                 ) {
                     items(
                         chats,
@@ -2067,23 +2106,26 @@ private fun ChatListItem(
     Row(
         Modifier
             .fillMaxWidth()
+            .animateContentSize()
             .then(
                 if (chat.type == "group") {
                     Modifier
                         .background(
                             GroupTint,
-                            RoundedCornerShape(18.dp)
+                            RoundedCornerShape(22.dp)
                         )
                         .border(
                             1.dp,
-                            GroupAccent.copy(alpha = 0.60f),
-                            RoundedCornerShape(18.dp)
+                            GroupAccent.copy(alpha = 0.45f),
+                            RoundedCornerShape(22.dp)
                         )
                 } else {
-                    Modifier.background(
-                        SurfaceDark,
-                        RoundedCornerShape(18.dp)
-                    )
+                    Modifier
+                        .background(
+                            SurfaceDark,
+                            RoundedCornerShape(22.dp)
+                        )
+                        .border(1.dp, Hairline, RoundedCornerShape(22.dp))
                 }
             )
             .combinedClickable(
@@ -2159,8 +2201,8 @@ private fun ChatListItem(
 
             VText(
                 preview,
-                11,
-                color = Muted,
+                12,
+                color = if (chat.unreadCount > 0) Color.White.copy(alpha = 0.85f) else Muted,
                 maxLines = 1, translate = false
 )
         }
@@ -2173,7 +2215,8 @@ private fun ChatListItem(
             VText(
                 formatTime(chat.lastMessageAt),
                 10,
-                color = Muted
+                color = if (chat.unreadCount > 0) Color(0xFF8BC7A8) else Muted,
+                bold = chat.unreadCount > 0
             )
 
             Spacer(Modifier.height(5.dp))
@@ -2182,7 +2225,7 @@ private fun ChatListItem(
                 Box(
                     modifier = Modifier
                         .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
-                        .background(Color(0xFF080A09), CircleShape)
+                        .background(Accent, CircleShape)
                         .padding(horizontal = 6.dp, vertical = 3.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -2206,21 +2249,27 @@ private fun BottomNavigation(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 10.dp)
-            .background(SurfaceDark, RoundedCornerShape(50.dp))
-            .padding(horizontal = 7.dp, vertical = 7.dp),
+            .padding(horizontal = 16.dp, vertical = 9.dp)
+            .vCard(30.dp, Color(0xFF101712))
+            .padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         listOf("گفتگوها", "مخاطبین", "فروشگاه", "تنظیمات").forEach { page ->
             Box(
                 Modifier
                     .weight(1f)
+                    .animateContentSize()
+                    .clip(RoundedCornerShape(40.dp))
                     .background(
-                        if (currentPage == page) Accent else Color.Transparent,
+                        if (currentPage == page) {
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Accent, AccentDeep))
+                        } else {
+                            androidx.compose.ui.graphics.SolidColor(Color.Transparent)
+                        },
                         RoundedCornerShape(40.dp)
                     )
                     .clickable { onPage(page) }
-                    .padding(vertical = 13.dp),
+                    .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
                 VText(
@@ -2259,7 +2308,7 @@ private fun NewChatScreen(
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(SurfaceDark, RoundedCornerShape(16.dp))
+                .vCard(18.dp)
                 .padding(5.dp)
         ) {
             listOf(false, true).forEach { isGroup ->
@@ -3743,7 +3792,7 @@ private fun ChatScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 270.dp),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = SurfaceDark
             ) {
                 Column(
@@ -4009,7 +4058,7 @@ private fun ChatScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 290.dp),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = SurfaceDark
             ) {
                 Column(
@@ -4095,6 +4144,7 @@ private fun ChatScreen(
         AlertDialog(
             onDismissRequest = { if (!menuBusy) showClearHistoryDialog = false },
             containerColor = SurfaceDark,
+            shape = RoundedCornerShape(24.dp),
             title = { Text("پاک‌کردن تاریخچه", color = Color.White) },
             text = { Text("تاریخچه این گفتگو فقط از حساب تو پاک می‌شود.", color = Muted) },
             confirmButton = {
@@ -4108,6 +4158,7 @@ private fun ChatScreen(
         AlertDialog(
             onDismissRequest = { if (!menuBusy) showBlockDialog = false },
             containerColor = SurfaceDark,
+            shape = RoundedCornerShape(24.dp),
             title = { Text("مسدودکردن کاربر", color = Color.White) },
             text = { Text("با مسدودکردن این کاربر، گفتگو را ترک می‌کنی و دیگر نمی‌توانی از این مسیر با او ارتباط بگیری.", color = Muted) },
             confirmButton = {
@@ -4133,6 +4184,7 @@ private fun ChatScreen(
         AlertDialog(
             onDismissRequest = { if (!menuBusy) showLeaveGroupDialog = false },
             containerColor = SurfaceDark,
+            shape = RoundedCornerShape(24.dp),
             title = { Text("ترک گروه", color = Color.White) },
             text = { Text("مطمئنی می‌خواهی از این گروه خارج شوی؟", color = Muted) },
             confirmButton = {
@@ -4152,16 +4204,24 @@ private fun ChatScreen(
             Modifier
                 .fillMaxWidth()
                 .padding(vertical = 9.dp)
-                .background(SurfaceDark, RoundedCornerShape(18.dp))
+                .vCard(20.dp)
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            VText(
-                if (activeLanguage == "fa") "›" else "‹",
-                30,
-                Modifier.clickable { onBack() },
-                color = Muted
-            )
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .clickable { onBack() },
+                contentAlignment = Alignment.Center
+            ) {
+                VText(
+                    if (activeLanguage == "fa") "›" else "‹",
+                    24,
+                    color = Color.White
+                )
+            }
 
             Spacer(Modifier.width(10.dp))
 
@@ -4239,7 +4299,7 @@ private fun ChatScreen(
                 DropdownMenu(
                     expanded = showChatMenu,
                     onDismissRequest = { showChatMenu = false },
-                    modifier = Modifier.background(SurfaceDark)
+                    modifier = Modifier.vCard(16.dp)
                 ) {
                     DropdownMenuItem(
                         text = { Text("جست‌وجو در گفتگو", color = Color.White) },
@@ -4268,7 +4328,7 @@ private fun ChatScreen(
         if (searchMode) {
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                    .background(SurfaceDark, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 9.dp),
+                    .vCard(17.dp).padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BasicTextField(
@@ -4348,7 +4408,7 @@ private fun ChatScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(9.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
                         contentPadding = PaddingValues(vertical = 12.dp)
                     ) {
                         items(
@@ -4394,7 +4454,7 @@ private fun ChatScreen(
                 Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp)
-                    .background(SurfaceDark, RoundedCornerShape(16.dp))
+                    .vCard(18.dp)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -4443,14 +4503,17 @@ private fun ChatScreen(
                 .fillMaxWidth()
                 .padding(top = 8.dp, bottom = 9.dp)
                 .heightIn(min = 58.dp)
-                .background(SurfaceDark, RoundedCornerShape(26.dp))
+                .vCard(28.dp)
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 Modifier
                     .size(40.dp)
-                    .background(Accent, CircleShape)
+                    .background(
+                        androidx.compose.ui.graphics.Brush.linearGradient(listOf(Accent, AccentDeep)),
+                        CircleShape
+                    )
                     .clickable { sendTextMessage() },
                 contentAlignment = Alignment.Center
             ) {
@@ -4515,7 +4578,7 @@ private fun ChatScreen(
                 DropdownMenu(
                     expanded = showAttachMenu,
                     onDismissRequest = { showAttachMenu = false },
-                    modifier = Modifier.background(SurfaceDark)
+                    modifier = Modifier.vCard(16.dp)
                 ) {
                     DropdownMenuItem(
                         text = { VText("عکس", 14) },
@@ -4580,7 +4643,7 @@ private fun MessageBubble(
                 Box(
                     Modifier
                         .widthIn(max = 290.dp)
-                        .background(Color.Black.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.07f), RoundedCornerShape(14.dp))
                         .padding(horizontal = 12.dp, vertical = 5.dp)
                 ) {
                     androidx.compose.material3.Text(
@@ -4604,13 +4667,40 @@ private fun MessageBubble(
             Arrangement.End
         }
     ) {
+      Column(horizontalAlignment = if (mine) Alignment.Start else Alignment.End) {
+        // نام فرستنده در گروه‌ها: جدا از حباب، بالای آن و چسبیده به لبه‌ی صفحه
+        if (isGroup && !mine) {
+            VText(
+                LocalContactNames.resolve(message.senderId, message.senderName),
+                12,
+                modifier = Modifier
+                    .padding(start = 4.dp, end = 4.dp, bottom = 3.dp)
+                    .clickable { onSenderClick(message.senderId) },
+                color = senderColor(message.senderId),
+                bold = true,
+                maxLines = 1,
+                translate = false
+            )
+        }
+
         Column(
             Modifier
+                .animateContentSize()
                 .widthIn(max = 290.dp)
                 .wrapContentWidth()
                 .background(
-                    if (mine) OwnMessageColor else OtherMessageColor,
-                    RoundedCornerShape(17.dp)
+                    if (mine) {
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            listOf(OwnMessageColor, AccentDeep)
+                        )
+                    } else {
+                        androidx.compose.ui.graphics.SolidColor(OtherMessageColor)
+                    },
+                    if (mine) {
+                        RoundedCornerShape(topStart = 19.dp, topEnd = 19.dp, bottomStart = 19.dp, bottomEnd = 5.dp)
+                    } else {
+                        RoundedCornerShape(topStart = 19.dp, topEnd = 19.dp, bottomStart = 5.dp, bottomEnd = 19.dp)
+                    }
                 )
                 .combinedClickable(
                     onClick = {},
@@ -4621,28 +4711,13 @@ private fun MessageBubble(
                     vertical = 10.dp
                 )
         ) {
-            // نام فرستنده در گروه‌ها: بالای پیام، با رنگ مخصوص هر نفر؛ با لمس پروفایل باز می‌شود
-            if (isGroup && !mine) {
-                VText(
-                    LocalContactNames.resolve(message.senderId, message.senderName),
-                    11,
-                    modifier = Modifier.clickable { onSenderClick(message.senderId) },
-                    color = senderColor(message.senderId),
-                    bold = true,
-                    maxLines = 1,
-                    translate = false
-                )
-
-                Spacer(Modifier.height(4.dp))
-            }
-
             // پیام بازنشرشده: «ارسال‌شده از …»
             if (!message.forwardedFromName.isNullOrBlank() && !message.isDeleted) {
                 VText(
                     (if (activeLanguage == "en") "Forwarded from " else "ارسال‌شده از ") +
                         message.forwardedFromName,
                     10,
-                    color = Color(0xFF8CC8FF),
+                    color = Color(0xFF9BC7AC),
                     bold = true,
                     maxLines = 1,
                     translate = false
@@ -4812,6 +4887,7 @@ private fun MessageBubble(
                 }
             }
         }
+      }
     }
 }
 
@@ -4943,7 +5019,7 @@ private fun ContactsScreen(
         ) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = SurfaceDark
             ) {
                 Column(Modifier.padding(18.dp)) {
@@ -5039,7 +5115,7 @@ private fun ContactsScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(SurfaceDark, RoundedCornerShape(14.dp))
+                    .vCard(17.dp)
                     .clickable { onOpenUsername(usernameQuery) }
                     .padding(13.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -5061,7 +5137,7 @@ private fun ContactsScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(SurfaceDark, RoundedCornerShape(14.dp))
+                    .vCard(17.dp)
                     .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -5141,7 +5217,7 @@ private fun ContactsScreen(
                         Row(
                         Modifier
                             .fillMaxWidth()
-                            .background(SurfaceDark, RoundedCornerShape(16.dp))
+                            .vCard(18.dp)
                             .then(
                                 if (user != null) {
                                     Modifier.clickable { onOpenProfile(user.id.toString()) }
@@ -5335,6 +5411,7 @@ private fun PublicUserProfileScreen(
                     AlertDialog(
                         onDismissRequest = { if (!blockBusy) showBlockConfirm = false },
                         containerColor = SurfaceDark,
+            shape = RoundedCornerShape(24.dp),
                         title = { Text("مسدود کردن کاربر", color = Color.White) },
                         text = {
                             Text(
@@ -5398,7 +5475,9 @@ private fun GroupInputField(
                             textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Start,
             color = Color.White,
-            fontSize = 14.sp
+            fontSize = 14.sp,
+            lineHeight = 22.sp,
+            fontFamily = YekanFontFamily
         ),
         decorationBox = { inner ->
             Box {
@@ -5660,7 +5739,7 @@ private fun GroupInfoScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 8.dp)
-                                .background(SurfaceDark, RoundedCornerShape(15.dp))
+                                .vCard(18.dp)
                                 .clickable(enabled = tappable) {
                                     error = ""
                                     selectedMember = member
@@ -5717,7 +5796,7 @@ private fun GroupInfoScreen(
         Dialog(onDismissRequest = { if (!busy) showEdit = false }) {
             Surface(
                 modifier = Modifier.fillMaxWidth().widthIn(max = 290.dp),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = SurfaceDark
             ) {
                 Column(Modifier.padding(18.dp)) {
@@ -5844,7 +5923,7 @@ private fun GroupInfoScreen(
         Dialog(onDismissRequest = { if (!busy) selectedMember = null }) {
             Surface(
                 modifier = Modifier.fillMaxWidth().widthIn(max = 290.dp),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = SurfaceDark
             ) {
                 Column(Modifier.padding(18.dp)) {
@@ -5916,7 +5995,7 @@ private fun GroupInfoScreen(
         Dialog(onDismissRequest = { if (!busy) showLeave = false }) {
             Surface(
                 modifier = Modifier.fillMaxWidth().widthIn(max = 290.dp),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = SurfaceDark
             ) {
                 Column(Modifier.padding(18.dp)) {
@@ -5961,7 +6040,7 @@ private fun GroupInfoScreen(
         Dialog(onDismissRequest = { if (!busy) showDelete = false }) {
             Surface(
                 modifier = Modifier.fillMaxWidth().widthIn(max = 290.dp),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = SurfaceDark
             ) {
                 Column(Modifier.padding(18.dp)) {
@@ -6052,9 +6131,9 @@ private fun SettingsNavigation(
 
 @Composable
 private fun SettingsSectionTitle(title: String) {
-    Spacer(Modifier.height(16.dp))
-    VText(title, 12, color = Accent, bold = true)
-    Spacer(Modifier.height(6.dp))
+    Spacer(Modifier.height(20.dp))
+    VText(title, 12, color = Color(0xFF8BC7A8), bold = true, modifier = Modifier.padding(horizontal = 6.dp))
+    Spacer(Modifier.height(8.dp))
 }
 
 @Composable
@@ -6068,7 +6147,7 @@ private fun ChatSwitchRow(
         Modifier
             .fillMaxWidth()
             .padding(vertical = 5.dp)
-            .background(SurfaceDark, RoundedCornerShape(15.dp))
+            .vCard(18.dp)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -6088,7 +6167,11 @@ private fun ChatSwitchRow(
             onCheckedChange = onChange,
             colors = SwitchDefaults.colors(
                 checkedTrackColor = Accent,
-                checkedThumbColor = Color.White
+                checkedThumbColor = Color.White,
+                checkedBorderColor = Accent,
+                uncheckedTrackColor = Color(0xFF1B2B23),
+                uncheckedThumbColor = Muted,
+                uncheckedBorderColor = Hairline
             )
         )
     }
@@ -6122,7 +6205,7 @@ private fun ChatSettingsScreen(onBack: () -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .padding(vertical = 5.dp)
-                .background(SurfaceDark, RoundedCornerShape(15.dp))
+                .vCard(18.dp)
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
             VText("اندازه متن پیام‌ها", 13, bold = true)
@@ -6230,7 +6313,7 @@ private fun ChatSettingsScreen(onBack: () -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .padding(vertical = 5.dp)
-                .background(SurfaceDark, RoundedCornerShape(15.dp))
+                .vCard(18.dp)
                 .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -6283,7 +6366,7 @@ private fun PrivacyVisibilityRow(
         Modifier
             .fillMaxWidth()
             .padding(vertical = 5.dp)
-            .background(SurfaceDark, RoundedCornerShape(15.dp))
+            .vCard(18.dp)
             .padding(horizontal = 12.dp, vertical = 11.dp)
     ) {
         VText(label, 13, bold = true)
@@ -6428,7 +6511,7 @@ private fun SyncedSettingsScreen(
                 Row(
                     Modifier.fillMaxWidth()
                         .padding(vertical = 6.dp)
-                        .background(SurfaceDark, RoundedCornerShape(15.dp))
+                        .vCard(18.dp)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -6461,7 +6544,7 @@ private fun LanguageSettingsScreen(
             Row(
                 Modifier.fillMaxWidth()
                     .padding(bottom = 10.dp)
-                    .background(SurfaceDark, RoundedCornerShape(16.dp))
+                    .vCard(18.dp)
                     .clickable { onLanguageChange(code) }
                     .padding(17.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -6755,7 +6838,7 @@ private fun AccountScreen(
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .background(SurfaceDark, RoundedCornerShape(15.dp))
+                            .vCard(18.dp)
                             .padding(15.dp)
                     ) {
                         VText(
@@ -6896,6 +6979,7 @@ private fun AccountScreen(
         AlertDialog(
             onDismissRequest = { showLogoutConfirm = false },
             containerColor = SurfaceDark,
+            shape = RoundedCornerShape(24.dp),
             title = { Text("خروج از حساب کاربری", color = Color.White) },
             text = { Text("مطمئنی می‌خوای از حساب خارج بشی؟", color = Muted) },
             confirmButton = {
@@ -6957,7 +7041,13 @@ private fun ProfileAvatar(
     Box(
         Modifier
             .size(size.dp)
-            .background(OtherMessageColor, CircleShape),
+            .background(
+                androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(Color(0xFF2F6050), Color(0xFF182B24))
+                ),
+                CircleShape
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
@@ -6990,7 +7080,7 @@ private fun ProfileInfoRow(
         Modifier
             .fillMaxWidth()
             .padding(bottom = 10.dp)
-            .background(SurfaceDark, RoundedCornerShape(15.dp))
+            .vCard(18.dp)
             .padding(15.dp)
     ) {
         VText(title, 11, color = Muted)
@@ -7026,7 +7116,7 @@ private fun InformationSettingsScreen(
                 Modifier
                     .fillMaxWidth()
                     .padding(bottom = 9.dp)
-                    .background(SurfaceDark, RoundedCornerShape(15.dp))
+                    .vCard(18.dp)
                     .padding(15.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -7076,7 +7166,7 @@ private fun ToggleSettingsScreen(
                 Modifier
                     .fillMaxWidth()
                     .padding(bottom = 9.dp)
-                    .background(SurfaceDark, RoundedCornerShape(15.dp))
+                    .vCard(18.dp)
                     .clickable {
                         enabled = !enabled
 
@@ -7104,7 +7194,11 @@ private fun ToggleSettingsScreen(
                     },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
-                        checkedTrackColor = Accent
+                        checkedTrackColor = Accent,
+                        checkedBorderColor = Accent,
+                        uncheckedTrackColor = Color(0xFF1B2B23),
+                        uncheckedThumbColor = Muted,
+                        uncheckedBorderColor = Hairline
                     )
                 )
             }
@@ -7120,11 +7214,13 @@ private fun SettingsRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .background(SurfaceDark, RoundedCornerShape(15.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(SurfaceDark)
+            .border(1.dp, Hairline, RoundedCornerShape(18.dp))
             .clickable {
                 onClick()
             }
-            .padding(15.dp),
+            .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         VText(
@@ -7143,22 +7239,28 @@ private fun Header(
     onBack: () -> Unit
 ) {
     Row(
+        modifier = Modifier.animateContentSize(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        VText(
-            if (activeLanguage == "fa") "›" else "‹",
-            31,
-            Modifier.clickable {
-                onBack()
-            },
-            color = Muted
-        )
+        Box(
+            Modifier
+                .size(42.dp)
+                .vCard(20.dp)
+                .clickable { onBack() },
+            contentAlignment = Alignment.Center
+        ) {
+            VText(
+                if (activeLanguage == "fa") "›" else "‹",
+                26,
+                color = Color.White
+            )
+        }
 
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
 
         VText(
             title,
-            20,
+            22,
             bold = true
         )
     }
@@ -7172,7 +7274,13 @@ private fun Avatar(
     Box(
         Modifier
             .size(size.dp)
-            .background(OtherMessageColor, CircleShape),
+            .background(
+                androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(Color(0xFF2F6050), Color(0xFF182B24))
+                ),
+                CircleShape
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         VText(
@@ -7204,6 +7312,8 @@ private fun VText(
         } else {
             FontWeight.Normal
         },
+        fontFamily = YekanFontFamily,
+        lineHeight = (size * 1.48f).sp,
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis
     )
@@ -7221,13 +7331,15 @@ private fun VInput(
         onValueChange = onChange,
         modifier = Modifier
             .fillMaxWidth()
-            .background(SurfaceDark, RoundedCornerShape(15.dp))
-            .padding(15.dp),
+            .vCard(18.dp)
+            .padding(16.dp),
         textStyle = TextStyle(
                             textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Start,
             color = Color.White,
-            fontSize = 14.sp
+            fontSize = 14.sp,
+            lineHeight = 22.sp,
+            fontFamily = YekanFontFamily
         ),
         decorationBox = { inner ->
             Box {
@@ -7249,7 +7361,8 @@ private fun VButton(
 ) {
     Box(
         modifier
-            .background(Accent, RoundedCornerShape(15.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Accent, AccentDeep)))
             .clickable {
                 onClick()
             }
@@ -7309,7 +7422,7 @@ private fun extractInviteToken(uri: Uri?): String? {
 private val MENTION_REGEX = Regex("(?<![A-Za-z0-9_])@([A-Za-z][A-Za-z0-9_]{4,31})")
 private val INVITE_LINK_REGEX =
     Regex("(?:https?://[^\\s]*?/join\\.php\\?t=|vyro://join/)([a-f0-9]{32})")
-private val LinkColor = Color(0xFF8CC8FF)
+private val LinkColor = Color(0xFF9BC7AC)
 private val PUBLIC_USERNAME_REGEX = Regex("^[A-Za-z][A-Za-z0-9_]{4,31}\$")
 
 private fun hasMessageLinks(text: String): Boolean =
@@ -7472,7 +7585,7 @@ private fun ContactPickerList(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(SurfaceDark, RoundedCornerShape(14.dp))
+                    .vCard(17.dp)
                     .clickable(enabled = !lookupBusy) {
                         lookupBusy = true
                         error = ""
@@ -7576,7 +7689,7 @@ private fun ContactPickerList(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .background(SurfaceDark, RoundedCornerShape(16.dp))
+                                .vCard(18.dp)
                                 .clickable {
                                     if (checked) selectedIds.remove(entry.id)
                                     else selectedIds.add(entry.id)
@@ -7705,7 +7818,7 @@ private fun JoinGroupDialog(
     Dialog(onDismissRequest = { if (!joining) onDismiss() }) {
         Surface(
             modifier = Modifier.fillMaxWidth().widthIn(max = 300.dp),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(22.dp),
             color = SurfaceDark
         ) {
             Column(
@@ -7812,7 +7925,7 @@ private fun InviteLinkDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier.fillMaxWidth().widthIn(max = 320.dp),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(22.dp),
             color = SurfaceDark
         ) {
             Column(Modifier.padding(18.dp)) {
@@ -7915,12 +8028,25 @@ private fun InviteLinkDialog(
 @Composable
 private fun SavedMessagesAvatar(size: Int) {
     Box(
-        Modifier
+        modifier = Modifier
             .size(size.dp)
-            .background(Accent, CircleShape),
+            .clip(CircleShape)
+            .background(
+                androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(Color(0xFF315B49), Color(0xFF101A15))
+                )
+            )
+            .border(1.dp, Color(0xFF6D9A82).copy(alpha = 0.42f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        VText("🔖", (size / 2.2f).toInt(), translate = false)
+        Image(
+            painter = painterResource(id = R.drawable.saved_messages_avatar),
+            contentDescription = localizedText("پیام‌های ذخیره‌شده"),
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding((size * 0.19f).dp)
+        )
     }
 }
 
@@ -7932,7 +8058,7 @@ private fun StoreScreen() {
             .padding(horizontal = 18.dp)
             .padding(top = 18.dp)
     ) {
-        VText("فروشگاه", 25, bold = true)
+        VText("فروشگاه", 28, bold = true)
 
         Box(
             Modifier
@@ -7941,8 +8067,19 @@ private fun StoreScreen() {
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                VText("🛍️", 46, translate = false)
-                Spacer(Modifier.height(12.dp))
+                Box(
+                    Modifier
+                        .size(96.dp)
+                        .background(
+                            androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF2F6E5A), Color(0xFF14251E))),
+                            CircleShape
+                        )
+                        .border(1.dp, Hairline, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VText("🛍️", 42, translate = false)
+                }
+                Spacer(Modifier.height(18.dp))
                 VText("به‌زودی", 18, bold = true)
                 Spacer(Modifier.height(6.dp))
                 VText("فروشگاه VYRO به‌زودی راه‌اندازی می‌شود.", 12, color = Muted)
@@ -8183,7 +8320,7 @@ private fun ForwardPickerDialog(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .background(SurfaceDark, RoundedCornerShape(16.dp))
+                                .vCard(18.dp)
                                 .clickable {
                                     if (checked) selected.remove(chat.id)
                                     else if (selected.size < 10) selected.add(chat.id)
