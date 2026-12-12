@@ -87,6 +87,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -382,44 +383,46 @@ private fun rememberDownloadSaver(): (String, String, suspend () -> ByteArray?) 
         }
     }
 
-    return remember(context) {
-        { name: String, mime: String, source: (suspend () -> ByteArray?) ->
-            val run: () -> Unit = {
-                scope.launch {
-                    val ok = withContext(Dispatchers.IO) {
-                        val bytes = try {
-                            source()
-                        } catch (_: Exception) {
-                            null
+    return remember(context, scope, permissionLauncher) {
+        val saver: (String, String, suspend () -> ByteArray?) -> Unit =
+            { name, mime, source ->
+                val run: () -> Unit = {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            val bytes = try {
+                                source()
+                            } catch (_: Exception) {
+                                null
+                            }
+                            bytes != null && bytes.isNotEmpty() &&
+                                saveBytesToDownloads(context, name, mime, bytes)
                         }
-                        bytes != null && bytes.isNotEmpty() &&
-                            saveBytesToDownloads(context, name, mime, bytes)
+
+                        Toast.makeText(
+                            context,
+                            localizedText(
+                                if (ok) "در دانلودها ذخیره شد" else "ذخیره‌سازی ناموفق بود"
+                            ),
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
-
-                    Toast.makeText(
-                        context,
-                        localizedText(
-                            if (ok) "در دانلودها ذخیره شد" else "ذخیره‌سازی ناموفق بود"
-                        ),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    Unit
                 }
-                Unit
-            }
 
-            if (
-                android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q &&
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.WRITE_EXTERNAL_STORAGE
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                pending = run
-                permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            } else {
-                run()
+                if (
+                    android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    pending = run
+                    permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                } else {
+                    run()
+                }
             }
-        }
+        saver
     }
 }
 
@@ -538,7 +541,7 @@ private fun VIcon(
     ) {
         val unit = this.size.width / 24f
 
-        androidx.compose.ui.graphics.drawscope.withTransform({
+        withTransform({
             scale(unit, unit, Offset.Zero)
         }) {
             paths.forEach { (spec, path) ->
@@ -1927,9 +1930,25 @@ class MainActivity : ComponentActivity() {
                     onBackground = Color.White,
                     onSurface = Color.White
                 ),
-                typography = androidx.compose.material3.Typography(
-                    defaultFontFamily = YekanFontFamily
-                )
+                typography = androidx.compose.material3.Typography().let { t ->
+                    t.copy(
+                        displayLarge = t.displayLarge.copy(fontFamily = YekanFontFamily),
+                        displayMedium = t.displayMedium.copy(fontFamily = YekanFontFamily),
+                        displaySmall = t.displaySmall.copy(fontFamily = YekanFontFamily),
+                        headlineLarge = t.headlineLarge.copy(fontFamily = YekanFontFamily),
+                        headlineMedium = t.headlineMedium.copy(fontFamily = YekanFontFamily),
+                        headlineSmall = t.headlineSmall.copy(fontFamily = YekanFontFamily),
+                        titleLarge = t.titleLarge.copy(fontFamily = YekanFontFamily),
+                        titleMedium = t.titleMedium.copy(fontFamily = YekanFontFamily),
+                        titleSmall = t.titleSmall.copy(fontFamily = YekanFontFamily),
+                        bodyLarge = t.bodyLarge.copy(fontFamily = YekanFontFamily),
+                        bodyMedium = t.bodyMedium.copy(fontFamily = YekanFontFamily),
+                        bodySmall = t.bodySmall.copy(fontFamily = YekanFontFamily),
+                        labelLarge = t.labelLarge.copy(fontFamily = YekanFontFamily),
+                        labelMedium = t.labelMedium.copy(fontFamily = YekanFontFamily),
+                        labelSmall = t.labelSmall.copy(fontFamily = YekanFontFamily)
+                    )
+                }
             ) {
                 VYROApp()
             }
