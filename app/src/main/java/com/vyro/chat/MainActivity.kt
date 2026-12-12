@@ -2048,6 +2048,9 @@ fun VYROApp() {
         )
     }
 
+    // گفتگوهایی که همین الان حذف شده‌اند؛ تا ۲۰ ثانیه پاسخ‌های قدیمی سرور نادیده گرفته می‌شوند
+    val recentlyRemovedChats = remember { HashMap<Int, Long>() }
+
     val chats = remember {
         mutableStateListOf<ApiClient.ChatInfo>()
     }
@@ -2136,7 +2139,11 @@ fun VYROApp() {
         ApiClient.getChats(token) { result ->
             loadingChats = false
 
-            result.onSuccess { serverChats ->
+            result.onSuccess { serverChatsRaw ->
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                recentlyRemovedChats.entries.removeAll { nowMs - it.value > 20_000L }
+                val serverChats = serverChatsRaw.filter { !recentlyRemovedChats.containsKey(it.id) }
+
                 // فقط وقتی چیزی تغییر کرده لیست عوض می‌شود (جلوگیری از لگ و چشمک)
                 if (serverChats != chats.toList()) {
                     chats.clear()
@@ -2185,6 +2192,7 @@ fun VYROApp() {
     fun removeChatFromList(chat: ApiClient.ChatInfo) {
         val done: (Result<Boolean>) -> Unit = { result ->
             result.onSuccess {
+                recentlyRemovedChats[chat.id] = android.os.SystemClock.elapsedRealtime()
                 chats.removeAll { item -> item.id == chat.id }
                 refreshChats()
             }
@@ -4237,6 +4245,9 @@ private fun ChatScreen(
     var reloadQueued by remember(chat.id) { mutableStateOf(false) }
     var lastMarkedIncoming by remember(chat.id) { mutableStateOf(0) }
 
+    // پیام‌هایی که همین الان حذف شده‌اند؛ تا ۲۰ ثانیه پاسخ‌های قدیمی سرور آن‌ها را برنمی‌گرداند
+    val recentlyDeleted = remember(chat.id) { HashMap<Int, Long>() }
+
     fun loadMessages() {
         if (requestRunning) {
             // یک درخواست در حال اجراست؛ بلافاصله بعد از پایانش دوباره بارگذاری می‌شود
@@ -4251,7 +4262,11 @@ private fun ChatScreen(
             requestRunning = false
             loading = false
 
-            result.onSuccess { serverMessages ->
+            result.onSuccess { serverMessagesRaw ->
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                recentlyDeleted.entries.removeAll { nowMs - it.value > 20_000L }
+                val serverMessages = serverMessagesRaw.filter { !recentlyDeleted.containsKey(it.id) }
+
                 if (loadFailed) {
                     loadFailed = false
                     error = ""
@@ -4599,6 +4614,8 @@ private fun ChatScreen(
             actionLoading = false
 
             result.onSuccess {
+                recentlyDeleted[message.id] = android.os.SystemClock.elapsedRealtime()
+                messages.removeAll { it.id == message.id }
                 showDeleteDialog = false
                 selectedMessage = null
                 loadMessages()
@@ -4627,6 +4644,8 @@ private fun ChatScreen(
             menuBusy = false
 
             result.onSuccess {
+                val clearedAt = android.os.SystemClock.elapsedRealtime()
+                messages.forEach { recentlyDeleted[it.id] = clearedAt }
                 showClearHistoryDialog = false
                 messages.clear()
                 searchQuery = ""
