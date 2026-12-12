@@ -76,6 +76,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
@@ -374,45 +383,43 @@ private fun rememberDownloadSaver(): (String, String, suspend () -> ByteArray?) 
     }
 
     return remember(context) {
-        val saver: (String, String, suspend () -> ByteArray?) -> Unit =
-            { name, mime, source ->
-                val run: () -> Unit = {
-                    scope.launch {
-                        val ok = withContext(Dispatchers.IO) {
-                            val bytes = try {
-                                source()
-                            } catch (_: Exception) {
-                                null
-                            }
-                            bytes != null && bytes.isNotEmpty() &&
-                                saveBytesToDownloads(context, name, mime, bytes)
+        { name: String, mime: String, source: (suspend () -> ByteArray?) ->
+            val run: () -> Unit = {
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        val bytes = try {
+                            source()
+                        } catch (_: Exception) {
+                            null
                         }
-
-                        Toast.makeText(
-                            context,
-                            localizedText(
-                                if (ok) "در دانلودها ذخیره شد" else "ذخیره‌سازی ناموفق بود"
-                            ),
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        bytes != null && bytes.isNotEmpty() &&
+                            saveBytesToDownloads(context, name, mime, bytes)
                     }
-                    Unit
-                }
 
-                if (
-                    android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q &&
-                    ContextCompat.checkSelfPermission(
+                    Toast.makeText(
                         context,
-                        Manifest.permission.WRITE_EXTERNAL_STORAGE
-                    ) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    pending = run
-                    permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                } else {
-                    run()
+                        localizedText(
+                            if (ok) "در دانلودها ذخیره شد" else "ذخیره‌سازی ناموفق بود"
+                        ),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
+                Unit
             }
-        saver
+
+            if (
+                android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                pending = run
+                permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            } else {
+                run()
+            }
+        }
     }
 }
 
@@ -423,13 +430,712 @@ private fun leaveGroupWithNotice(
     chatId: Int,
     callback: (Result<Boolean>) -> Unit
 ) {
-    ApiClient.postGroupEvent(token, chatId, "left") { posted ->
-        ApiClient.manageGroup(token, chatId, "leave") { result ->
-            if (result.isFailure && posted.isSuccess) {
-                ApiClient.postGroupEvent(token, chatId, "cancel_left")
-            }
-            callback(result)
+    // پیام سیستمی را خود سرور (group_manage.php) ثبت می‌کند
+    ApiClient.manageGroup(token, chatId, "leave") { result ->
+        callback(result)
+    }
+}
+
+// ======================= آیکون‌های برنامه (برداری، یکدست) =======================
+
+private enum class VI {
+    Send, Mic, Clip, Photo, Video, File, Play, Pause, Close, Download,
+    Stop, Trash, Check, DoubleCheck, Back, Chats, Contacts, Store, Settings
+}
+
+// mode: 0 = فقط خط، 1 = توپر، 2 = پرشدگی ملایم + خط
+private class IconSpec(val d: String, val mode: Int = 0)
+
+private val iconSpecs: Map<VI, List<IconSpec>> = mapOf(
+    VI.Send to listOf(
+        IconSpec("M22 2l-7 20-4-9-9-4 20-7z", 2),
+        IconSpec("M22 2L11 13")
+    ),
+    VI.Mic to listOf(
+        IconSpec("M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z", 2),
+        IconSpec("M19 10v2a7 7 0 0 1-14 0v-2"),
+        IconSpec("M12 19v4"),
+        IconSpec("M8 23h8")
+    ),
+    VI.Clip to listOf(
+        IconSpec("M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48")
+    ),
+    VI.Photo to listOf(
+        IconSpec("M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", 2),
+        IconSpec("M10 8.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z"),
+        IconSpec("M21 15l-5-5L5 21")
+    ),
+    VI.Video to listOf(
+        IconSpec("M1 7a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2z", 2),
+        IconSpec("M23 7l-7 5 7 5V7z", 2)
+    ),
+    VI.File to listOf(
+        IconSpec("M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z", 2),
+        IconSpec("M13 2v7h7")
+    ),
+    VI.Play to listOf(IconSpec("M7 4.5l13 7.5-13 7.5z", 1)),
+    VI.Pause to listOf(IconSpec("M6.5 4h3.5v16H6.5z M14 4h3.5v16H14z", 1)),
+    VI.Close to listOf(IconSpec("M18 6L6 18 M6 6l12 12")),
+    VI.Download to listOf(
+        IconSpec("M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"),
+        IconSpec("M7 10l5 5 5-5"),
+        IconSpec("M12 15V3")
+    ),
+    VI.Stop to listOf(IconSpec("M6 6h12v12H6z", 1)),
+    VI.Trash to listOf(
+        IconSpec("M3 6h18"),
+        IconSpec("M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"),
+        IconSpec("M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2")
+    ),
+    VI.Check to listOf(IconSpec("M20 6L9 17l-5-5")),
+    VI.DoubleCheck to listOf(
+        IconSpec("M2 13l4 4L15 7"),
+        IconSpec("M11 16l1.5 1.5L22 7")
+    ),
+    VI.Back to listOf(IconSpec("M15 18l-6-6 6-6")),
+    VI.Chats to listOf(
+        IconSpec("M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z", 2)
+    ),
+    VI.Contacts to listOf(
+        IconSpec("M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"),
+        IconSpec("M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z", 2),
+        IconSpec("M23 21v-2a4 4 0 0 0-3-3.87"),
+        IconSpec("M16 3.13a4 4 0 0 1 0 7.75")
+    ),
+    VI.Store to listOf(
+        IconSpec("M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z", 2),
+        IconSpec("M3 6h18"),
+        IconSpec("M16 10a4 4 0 0 1-8 0")
+    ),
+    VI.Settings to listOf(
+        IconSpec("M4 21v-7"), IconSpec("M4 10V3"),
+        IconSpec("M12 21v-9"), IconSpec("M12 8V3"),
+        IconSpec("M20 21v-5"), IconSpec("M20 12V3"),
+        IconSpec("M1 14h6"), IconSpec("M9 8h6"), IconSpec("M17 16h6")
+    )
+)
+
+@Composable
+private fun VIcon(
+    kind: VI,
+    size: Dp = 22.dp,
+    tint: Color = Color.White,
+    strokeWidth: Float = 2f,
+    mirror: Boolean = false
+) {
+    val paths = remember(kind) {
+        (iconSpecs[kind] ?: emptyList()).map { spec ->
+            spec to androidx.compose.ui.graphics.vector.PathParser()
+                .parsePathString(spec.d)
+                .toPath()
         }
+    }
+
+    androidx.compose.foundation.Canvas(
+        Modifier
+            .size(size)
+            .graphicsLayer(scaleX = if (mirror) -1f else 1f)
+    ) {
+        val unit = this.size.width / 24f
+
+        androidx.compose.ui.graphics.drawscope.withTransform({
+            scale(unit, unit, Offset.Zero)
+        }) {
+            paths.forEach { (spec, path) ->
+                if (spec.mode == 1) drawPath(path, tint)
+                if (spec.mode == 2) drawPath(path, tint.copy(alpha = 0.28f))
+
+                drawPath(
+                    path,
+                    tint,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = strokeWidth,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        join = androidx.compose.ui.graphics.StrokeJoin.Round
+                    )
+                )
+            }
+        }
+    }
+}
+
+// ======================= ویس (ضبط و پخش) =======================
+
+private fun formatVoiceTime(ms: Long): String {
+    val total = (ms / 1000).coerceAtLeast(0)
+    return (total / 60).toString() + ":" + (total % 60).toString().padStart(2, '0')
+}
+
+private fun parseVoiceDuration(name: String): Long {
+    val match = Regex("voice_(\\d+)").find(name) ?: return 0L
+    return match.groupValues[1].toLongOrNull() ?: 0L
+}
+
+private fun downloadToFile(url: String, dest: File): Boolean {
+    val part = File(dest.parentFile, dest.name + ".part")
+
+    return try {
+        val connection = URL(url).openConnection()
+        connection.connectTimeout = 15000
+        connection.readTimeout = 60000
+
+        connection.getInputStream().use { input ->
+            part.outputStream().use { output -> input.copyTo(output) }
+        }
+
+        if (dest.exists()) dest.delete()
+        part.renameTo(dest)
+    } catch (_: Exception) {
+        part.delete()
+        false
+    }
+}
+
+private class VoiceRecorder(private val context: Context) {
+    private var recorder: android.media.MediaRecorder? = null
+    private var file: File? = null
+    private var startedAt = 0L
+
+    fun start(): Boolean {
+        stop()
+
+        return try {
+            val out = File(context.cacheDir, "vyro_voice_" + System.currentTimeMillis() + ".m4a")
+
+            val r = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                android.media.MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                android.media.MediaRecorder()
+            }
+
+            r.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+            r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+            r.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+            r.setAudioEncodingBitRate(48000)
+            r.setAudioSamplingRate(32000)
+            r.setAudioChannels(1)
+            r.setOutputFile(out.absolutePath)
+            r.prepare()
+            r.start()
+
+            recorder = r
+            file = out
+            startedAt = System.currentTimeMillis()
+            true
+        } catch (_: Exception) {
+            try { recorder?.release() } catch (_: Exception) {}
+            recorder = null
+            file?.delete()
+            file = null
+            false
+        }
+    }
+
+    fun elapsedMs(): Long =
+        if (recorder == null) 0L else System.currentTimeMillis() - startedAt
+
+    fun amplitude(): Int = try {
+        recorder?.maxAmplitude ?: 0
+    } catch (_: Exception) {
+        0
+    }
+
+    // پایان ضبط؛ فایل و مدت (میلی‌ثانیه) را برمی‌گرداند یا null
+    fun stop(): Pair<File, Long>? {
+        val r = recorder ?: return null
+        val out = file
+        val duration = System.currentTimeMillis() - startedAt
+
+        recorder = null
+        file = null
+
+        return try {
+            r.stop()
+            r.release()
+            if (out != null && out.exists() && out.length() > 0) Pair(out, duration) else null
+        } catch (_: Exception) {
+            try { r.release() } catch (_: Exception) {}
+            out?.delete()
+            null
+        }
+    }
+
+    fun cancel() {
+        stop()?.first?.delete()
+    }
+}
+
+private object VoicePlayer {
+    var activeId by mutableStateOf(-1)
+    var isPlaying by mutableStateOf(false)
+    var positionMs by mutableStateOf(0)
+    var durationMs by mutableStateOf(0)
+
+    private var player: android.media.MediaPlayer? = null
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            val p = player
+            if (p != null && isPlaying) {
+                try {
+                    positionMs = p.currentPosition
+                } catch (_: Exception) {
+                }
+                handler.postDelayed(this, 80)
+            }
+        }
+    }
+
+    fun toggle(context: Context, id: Int, file: File) {
+        val current = player
+
+        if (current != null && activeId == id) {
+            try {
+                if (current.isPlaying) {
+                    current.pause()
+                    isPlaying = false
+                } else {
+                    current.start()
+                    isPlaying = true
+                    handler.post(ticker)
+                }
+            } catch (_: Exception) {
+                stop()
+            }
+            return
+        }
+
+        stop()
+
+        try {
+            val p = android.media.MediaPlayer()
+            p.setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .build()
+            )
+            p.setDataSource(file.absolutePath)
+            p.prepare()
+            p.setOnCompletionListener { stop() }
+            p.start()
+
+            player = p
+            activeId = id
+            durationMs = p.duration
+            positionMs = 0
+            isPlaying = true
+            handler.post(ticker)
+        } catch (_: Exception) {
+            stop()
+            Toast.makeText(context, localizedText("پخش ناموفق بود"), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun seekFraction(fraction: Float) {
+        val p = player ?: return
+        try {
+            p.seekTo((durationMs * fraction.coerceIn(0f, 1f)).toInt())
+            positionMs = p.currentPosition
+        } catch (_: Exception) {
+        }
+    }
+
+    fun stop() {
+        handler.removeCallbacks(ticker)
+        try { player?.release() } catch (_: Exception) {}
+        player = null
+        activeId = -1
+        isPlaying = false
+        positionMs = 0
+        durationMs = 0
+    }
+}
+
+// حباب پیام صوتی: دکمه پخش/توقف، موج صدا (قابل لمس برای جلو/عقب)، زمان
+@Composable
+private fun VoiceBubble(messageId: Int, name: String, url: String, mine: Boolean) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val localFile = remember(messageId, name) { attachmentLocalFile(context, messageId, name) }
+    var downloading by remember { mutableStateOf(false) }
+
+    val active = VoicePlayer.activeId == messageId
+    val playing = active && VoicePlayer.isPlaying
+    val declaredMs = remember(name) { parseVoiceDuration(name) }
+    val totalMs = if (active && VoicePlayer.durationMs > 0) VoicePlayer.durationMs.toLong() else declaredMs
+    val progress = if (active && VoicePlayer.durationMs > 0) {
+        VoicePlayer.positionMs.toFloat() / VoicePlayer.durationMs
+    } else 0f
+
+    val bars = remember(messageId) {
+        val random = java.util.Random(messageId * 7919L + 13L)
+        List(30) { 0.22f + random.nextFloat() * 0.78f }
+    }
+
+    fun toggle() {
+        if (downloading) return
+
+        if (localFile.exists() && localFile.length() > 0) {
+            VoicePlayer.toggle(context, messageId, localFile)
+            return
+        }
+
+        downloading = true
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { downloadToFile(url, localFile) }
+            downloading = false
+
+            if (ok) {
+                VoicePlayer.toggle(context, messageId, localFile)
+            } else {
+                Toast.makeText(context, localizedText("پخش ناموفق بود"), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    Row(
+        Modifier.width(232.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(
+                    if (mine) {
+                        androidx.compose.ui.graphics.SolidColor(Color.White.copy(alpha = 0.22f))
+                    } else {
+                        androidx.compose.ui.graphics.Brush.linearGradient(listOf(Accent, AccentDeep))
+                    },
+                    CircleShape
+                )
+                .clickable { toggle() },
+            contentAlignment = Alignment.Center
+        ) {
+            if (downloading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    color = Color.White,
+                    strokeWidth = 2.dp
+                )
+            } else {
+                VIcon(if (playing) VI.Pause else VI.Play, 22.dp, Color.White)
+            }
+        }
+
+        Spacer(Modifier.width(10.dp))
+
+        Column(Modifier.weight(1f)) {
+            androidx.compose.foundation.Canvas(
+                Modifier
+                    .fillMaxWidth()
+                    .height(30.dp)
+                    .pointerInput(active) {
+                        detectTapGestures { offset ->
+                            if (active && size.width > 0) {
+                                VoicePlayer.seekFraction(offset.x / size.width)
+                            }
+                        }
+                    }
+            ) {
+                val n = bars.size
+                val slot = this.size.width / n
+                val barWidth = slot * 0.56f
+
+                bars.forEachIndexed { i, level ->
+                    val h = (level * this.size.height).coerceAtLeast(4.dp.toPx())
+                    val played = (i + 0.5f) / n <= progress
+
+                    drawRoundRect(
+                        color = if (played) Color.White else Color.White.copy(alpha = 0.38f),
+                        topLeft = Offset(i * slot + (slot - barWidth) / 2f, (this.size.height - h) / 2f),
+                        size = androidx.compose.ui.geometry.Size(barWidth, h),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2f)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(2.dp))
+
+            VText(
+                formatVoiceTime(if (active) VoicePlayer.positionMs.toLong() else totalMs),
+                11,
+                color = Color.White.copy(alpha = 0.78f),
+                translate = false
+            )
+        }
+    }
+}
+
+// ======================= ویدیو =======================
+
+private val videoThumbCache = android.util.LruCache<String, Bitmap>(16)
+private val videoDurationCache = HashMap<String, Long>()
+
+private fun loadVideoMeta(url: String): Pair<Bitmap?, Long> {
+    val retriever = android.media.MediaMetadataRetriever()
+
+    return try {
+        retriever.setDataSource(url, HashMap<String, String>())
+
+        val duration = retriever
+            .extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+            ?.toLongOrNull() ?: 0L
+
+        val frame = retriever.getFrameAtTime(
+            0,
+            android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+        )
+
+        val scaled = if (frame != null && frame.width > 640) {
+            Bitmap.createScaledBitmap(
+                frame,
+                640,
+                (frame.height * 640f / frame.width).toInt().coerceAtLeast(1),
+                true
+            )
+        } else frame
+
+        Pair(scaled, duration)
+    } catch (_: Exception) {
+        Pair(null, 0L)
+    } finally {
+        try { retriever.release() } catch (_: Exception) {}
+    }
+}
+
+@Composable
+private fun VideoBubble(name: String, url: String) {
+    var thumb by remember(url) { mutableStateOf<Bitmap?>(videoThumbCache.get(url)) }
+    var duration by remember(url) { mutableStateOf(videoDurationCache[url] ?: 0L) }
+    var showPlayer by remember { mutableStateOf(false) }
+
+    LaunchedEffect(url) {
+        if (thumb == null) {
+            val meta = withContext(Dispatchers.IO) { loadVideoMeta(url) }
+
+            meta.first?.let {
+                videoThumbCache.put(url, it)
+                thumb = it
+            }
+
+            if (meta.second > 0) {
+                videoDurationCache[url] = meta.second
+                duration = meta.second
+            }
+        }
+    }
+
+    val ratio = thumb
+        ?.let { it.width.toFloat() / it.height.toFloat() }
+        ?.coerceIn(0.62f, 1.7f)
+        ?: (16f / 9f)
+
+    Box(
+        Modifier
+            .width(240.dp)
+            .aspectRatio(ratio)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF0E1914))
+            .clickable { showPlayer = true },
+        contentAlignment = Alignment.Center
+    ) {
+        val bmp = thumb
+
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "ویدیو",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        }
+
+        Box(
+            Modifier
+                .size(54.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.5f)),
+            contentAlignment = Alignment.Center
+        ) {
+            VIcon(VI.Play, 26.dp, Color.White)
+        }
+
+        if (duration > 0) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(8.dp)
+                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+            ) {
+                VText(formatVoiceTime(duration), 10, translate = false)
+            }
+        }
+    }
+
+    if (showPlayer) {
+        VideoViewerHost(url = url, name = name, onClose = { showPlayer = false })
+    }
+}
+
+@Composable
+private fun VideoViewerHost(url: String, name: String, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val saveToDownloads = rememberDownloadSaver()
+
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            ) {
+                AndroidView(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(top = 60.dp),
+                    factory = { ctx ->
+                        android.widget.VideoView(ctx).apply {
+                            val controller = android.widget.MediaController(ctx)
+                            controller.setAnchorView(this)
+                            setMediaController(controller)
+                            setVideoURI(Uri.parse(url))
+                            setOnPreparedListener { start() }
+                            setOnErrorListener { _, _, _ ->
+                                Toast.makeText(
+                                    ctx,
+                                    localizedText("ویدیو قابل پخش نیست"),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                true
+                            }
+                        }
+                    }
+                )
+
+                Row(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = .45f))
+                            .clickable { onClose() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        VIcon(VI.Close, 20.dp, Color.White, 2.4f)
+                    }
+
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = .45f))
+                            .clickable {
+                                var fileName = name.ifBlank { "VYRO_video" }
+                                if (!fileName.contains('.')) fileName += ".mp4"
+
+                                saveToDownloads(fileName, mimeFromName(fileName, "video/mp4")) {
+                                    downloadUrlBytes(url)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        VIcon(VI.Download, 22.dp, Color.White, 2.2f)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// دکمه‌ی میکروفون: نگه‌دار = ضبط، رها کن = ارسال، بکش به سمت متن = لغو
+@Composable
+private fun VoiceMicButton(
+    rtl: Boolean,
+    recording: Boolean,
+    hasPermission: () -> Boolean,
+    onNeedPermission: () -> Unit,
+    onStart: () -> Unit,
+    onArm: (Boolean) -> Unit,
+    onEnd: (Boolean) -> Unit
+) {
+    val permissionState = rememberUpdatedState(hasPermission)
+    val needState = rememberUpdatedState(onNeedPermission)
+    val startState = rememberUpdatedState(onStart)
+    val armState = rememberUpdatedState(onArm)
+    val endState = rememberUpdatedState(onEnd)
+
+    val scale by animateFloatAsState(if (recording) 1.28f else 1f, label = "micScale")
+
+    Box(
+        Modifier
+            .size(46.dp)
+            .graphicsLayer(scaleX = scale, scaleY = scale)
+            .background(
+                if (recording) {
+                    androidx.compose.ui.graphics.Brush.linearGradient(
+                        listOf(Color(0xFFEF5B5B), Color(0xFFC93A3A))
+                    )
+                } else {
+                    androidx.compose.ui.graphics.Brush.linearGradient(listOf(Accent, AccentDeep))
+                },
+                CircleShape
+            )
+            .pointerInput(rtl) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+
+                    if (!permissionState.value()) {
+                        needState.value()
+                        waitForUpOrCancellation()
+                        return@awaitEachGesture
+                    }
+
+                    startState.value()
+
+                    val limit = 90.dp.toPx()
+                    var armed = false
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+
+                        val dx = change.position.x - down.position.x
+                        val toward = if (rtl) -dx else dx
+                        val nowArmed = toward > limit
+
+                        if (nowArmed != armed) {
+                            armed = nowArmed
+                            armState.value(nowArmed)
+                        }
+
+                        change.consume()
+                    }
+
+                    endState.value(armed)
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        VIcon(VI.Mic, 24.dp, Color.White, 2f)
     }
 }
 
@@ -1066,7 +1772,19 @@ private val extraTranslations: Map<String, String> = mapOf(
     "ارسال به پیام‌های ذخیره‌شده" to "Send to Saved Messages",
     "در پیام‌های ذخیره‌شده ذخیره شد" to "Saved to Saved Messages",
     "پیام‌های ذخیره‌شده پیدا نشد" to "Saved Messages not found",
-    "اطلاعات رویداد معتبر نیست." to "Invalid event data."
+    "اطلاعات رویداد معتبر نیست." to "Invalid event data.",
+    "🎤 پیام صوتی" to "🎤 Voice message",
+    "🎬 ویدیو" to "🎬 Video",
+    "ارسال ویدیو" to "Send video",
+    "ویدیو" to "Video",
+    "برای لغو بکش" to "Slide to cancel",
+    "رها کن تا لغو شود" to "Release to cancel",
+    "برای ضبط ویس، دکمه‌ی میکروفون را نگه دارید" to "Hold the microphone button to record",
+    "برای ضبط ویس اجازه‌ی میکروفون لازم است" to "Microphone permission is needed to record",
+    "اجازه داده شد؛ دکمه‌ی میکروفون را نگه دارید" to "Allowed — now hold the microphone button",
+    "شروع ضبط ممکن نشد" to "Could not start recording",
+    "پخش ناموفق بود" to "Playback failed",
+    "ویدیو قابل پخش نیست" to "This video can’t be played"
 )
 
 // متن‌هایی که عدد داخلشان است (مثلاً تعداد اعضا)
@@ -1209,25 +1927,9 @@ class MainActivity : ComponentActivity() {
                     onBackground = Color.White,
                     onSurface = Color.White
                 ),
-                typography = androidx.compose.material3.Typography().let { t ->
-                    t.copy(
-                        displayLarge = t.displayLarge.copy(fontFamily = YekanFontFamily),
-                        displayMedium = t.displayMedium.copy(fontFamily = YekanFontFamily),
-                        displaySmall = t.displaySmall.copy(fontFamily = YekanFontFamily),
-                        headlineLarge = t.headlineLarge.copy(fontFamily = YekanFontFamily),
-                        headlineMedium = t.headlineMedium.copy(fontFamily = YekanFontFamily),
-                        headlineSmall = t.headlineSmall.copy(fontFamily = YekanFontFamily),
-                        titleLarge = t.titleLarge.copy(fontFamily = YekanFontFamily),
-                        titleMedium = t.titleMedium.copy(fontFamily = YekanFontFamily),
-                        titleSmall = t.titleSmall.copy(fontFamily = YekanFontFamily),
-                        bodyLarge = t.bodyLarge.copy(fontFamily = YekanFontFamily),
-                        bodyMedium = t.bodyMedium.copy(fontFamily = YekanFontFamily),
-                        bodySmall = t.bodySmall.copy(fontFamily = YekanFontFamily),
-                        labelLarge = t.labelLarge.copy(fontFamily = YekanFontFamily),
-                        labelMedium = t.labelMedium.copy(fontFamily = YekanFontFamily),
-                        labelSmall = t.labelSmall.copy(fontFamily = YekanFontFamily)
-                    )
-                }
+                typography = androidx.compose.material3.Typography(
+                    defaultFontFamily = YekanFontFamily
+                )
             ) {
                 VYROApp()
             }
@@ -2069,7 +2771,8 @@ private fun ChatListItem(
     val isSystemLast = chat.lastMessageType == "system"
 
     val lastIsAttachment =
-        chat.lastMessageType == "image" || chat.lastMessageType == "file"
+        chat.lastMessageType == "image" || chat.lastMessageType == "file" ||
+            chat.lastMessageType == "voice" || chat.lastMessageType == "video"
 
     val lastMessage = when {
         chat.lastMessageDeleted ->
@@ -2093,6 +2796,12 @@ private fun ChatListItem(
 
         chat.lastMessageType == "file" ->
             localizedText("📎 فایل")
+
+        chat.lastMessageType == "voice" ->
+            localizedText("🎤 پیام صوتی")
+
+        chat.lastMessageType == "video" ->
+            localizedText("🎬 ویدیو")
 
         chat.lastMessage.isNullOrBlank() ->
             localizedText("هنوز پیامی ارسال نشده")
@@ -2287,15 +2996,29 @@ private fun BottomNavigation(
                         RoundedCornerShape(40.dp)
                     )
                     .clickable { onPage(page) }
-                    .padding(vertical = 12.dp),
+                    .padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
-                VText(
-                    page,
-                    12,
-                    bold = currentPage == page,
-                    color = if (currentPage == page) Color.White else Muted
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    VIcon(
+                        when (page) {
+                            "گفتگوها" -> VI.Chats
+                            "مخاطبین" -> VI.Contacts
+                            "فروشگاه" -> VI.Store
+                            else -> VI.Settings
+                        },
+                        21.dp,
+                        if (currentPage == page) Color.White else Muted,
+                        2f
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    VText(
+                        page,
+                        11,
+                        bold = currentPage == page,
+                        color = if (currentPage == page) Color.White else Muted
+                    )
+                }
             }
         }
     }
@@ -2476,7 +3199,8 @@ private fun NewChatScreen(
 private class PickedFile(
     val name: String,
     val mime: String,
-    val bytes: ByteArray
+    val bytes: ByteArray,
+    val kind: String = ""
 )
 
 // خواندن فایل انتخاب‌شده از سیستم (حداکثر ۲۵ مگابایت)
@@ -2628,6 +3352,8 @@ private fun ImageViewerDialog(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onDoubleTap = {
@@ -2917,99 +3643,54 @@ private fun decodeSampledBitmap(bytes: ByteArray, maxSide: Int): Bitmap? {
 private fun FileCircleIcon(
     state: Int,
     progress: Float,
-    size: Dp = 46.dp
+    size: Dp = 46.dp,
+    glyph: VI? = null
 ) {
+    // آیکون دقیقاً وسط دایره است؛ دایره هم وسطِ ردیف قرار می‌گیرد
     Box(
         Modifier
             .size(size)
-            .background(Color(0xFF3FA37A), CircleShape),
+            .background(
+                androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(Color(0xFF4FBF93), Color(0xFF2F8E6C))
+                ),
+                CircleShape
+            ),
         contentAlignment = Alignment.Center
     ) {
-        androidx.compose.foundation.Canvas(Modifier.size(size)) {
-            val w = this.size.width
-            val h = this.size.height
-            val stroke = w * 0.065f
-            val white = Color.White
+        if (state == 1) {
+            androidx.compose.foundation.Canvas(
+                Modifier
+                    .fillMaxSize()
+                    .padding(size * 0.07f)
+            ) {
+                val ring = this.size.width * 0.075f
 
-            when (state) {
-                0 -> {
-                    drawLine(
-                        white,
-                        androidx.compose.ui.geometry.Offset(w * .5f, h * .27f),
-                        androidx.compose.ui.geometry.Offset(w * .5f, h * .70f),
-                        strokeWidth = stroke,
+                drawCircle(
+                    Color.White.copy(alpha = 0.25f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = ring)
+                )
+
+                drawArc(
+                    color = Color.White,
+                    startAngle = -90f,
+                    sweepAngle = 360f * progress.coerceIn(0.04f, 1f),
+                    useCenter = false,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = ring,
                         cap = androidx.compose.ui.graphics.StrokeCap.Round
                     )
-                    drawLine(
-                        white,
-                        androidx.compose.ui.geometry.Offset(w * .29f, h * .50f),
-                        androidx.compose.ui.geometry.Offset(w * .5f, h * .71f),
-                        strokeWidth = stroke,
-                        cap = androidx.compose.ui.graphics.StrokeCap.Round
-                    )
-                    drawLine(
-                        white,
-                        androidx.compose.ui.geometry.Offset(w * .71f, h * .50f),
-                        androidx.compose.ui.geometry.Offset(w * .5f, h * .71f),
-                        strokeWidth = stroke,
-                        cap = androidx.compose.ui.graphics.StrokeCap.Round
-                    )
-                }
-
-                1 -> {
-                    drawLine(
-                        white,
-                        androidx.compose.ui.geometry.Offset(w * .36f, h * .36f),
-                        androidx.compose.ui.geometry.Offset(w * .64f, h * .64f),
-                        strokeWidth = stroke,
-                        cap = androidx.compose.ui.graphics.StrokeCap.Round
-                    )
-                    drawLine(
-                        white,
-                        androidx.compose.ui.geometry.Offset(w * .64f, h * .36f),
-                        androidx.compose.ui.geometry.Offset(w * .36f, h * .64f),
-                        strokeWidth = stroke,
-                        cap = androidx.compose.ui.graphics.StrokeCap.Round
-                    )
-
-                    val inset = stroke
-                    drawArc(
-                        color = white,
-                        startAngle = -90f,
-                        sweepAngle = 360f * progress.coerceIn(0.03f, 1f),
-                        useCenter = false,
-                        topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
-                        size = androidx.compose.ui.geometry.Size(
-                            w - inset * 2,
-                            h - inset * 2
-                        ),
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(
-                            width = stroke * 0.8f,
-                            cap = androidx.compose.ui.graphics.StrokeCap.Round
-                        )
-                    )
-                }
-
-                else -> {
-                    val page = androidx.compose.ui.graphics.Path().apply {
-                        moveTo(w * .31f, h * .22f)
-                        lineTo(w * .57f, h * .22f)
-                        lineTo(w * .72f, h * .37f)
-                        lineTo(w * .72f, h * .78f)
-                        lineTo(w * .31f, h * .78f)
-                        close()
-                    }
-                    drawPath(page, white)
-
-                    val fold = androidx.compose.ui.graphics.Path().apply {
-                        moveTo(w * .57f, h * .22f)
-                        lineTo(w * .57f, h * .37f)
-                        lineTo(w * .72f, h * .37f)
-                        close()
-                    }
-                    drawPath(fold, Color(0xFF3FA37A).copy(alpha = .45f))
-                }
+                )
             }
+
+            VIcon(VI.Close, size * 0.34f, Color.White, 2.6f)
+        } else {
+            VIcon(
+                if (state == 0) VI.Download else (glyph ?: VI.File),
+                size * 0.46f,
+                Color.White,
+                2f
+            )
         }
     }
 }
@@ -3205,6 +3886,7 @@ private fun AttachmentPreviewDialog(
     onSend: () -> Unit
 ) {
     val isImage = file.mime.startsWith("image/")
+    val isVideo = file.kind == "video"
 
     val bitmap = remember(file) {
         if (isImage) decodeSampledBitmap(file.bytes, 1600) else null
@@ -3232,7 +3914,7 @@ private fun AttachmentPreviewDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 VText(
-                    if (bitmap != null) "ارسال عکس" else "ارسال فایل",
+                    if (bitmap != null) "ارسال عکس" else if (isVideo) "ارسال ویدیو" else "ارسال فایل",
                     17,
                     Modifier.weight(1f),
                     bold = true
@@ -3271,7 +3953,8 @@ private fun AttachmentPreviewDialog(
                         FileCircleIcon(
                             state = 2,
                             progress = 0f,
-                            size = 96.dp
+                            size = 96.dp,
+                            glyph = if (isVideo) VI.Video else null
                         )
 
                         Spacer(Modifier.height(16.dp))
@@ -3545,12 +4228,144 @@ private fun ChatScreen(
         }
     }
 
+    // ---------- ضبط ویس (مثل تلگرام) ----------
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val rtlLayout = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val voiceRecorder = remember { VoiceRecorder(context) }
+    var recording by remember { mutableStateOf(false) }
+    var recordMs by remember { mutableStateOf(0L) }
+    var recordArmed by remember { mutableStateOf(false) }
+    val recordLevels = remember { mutableStateListOf<Float>() }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        Toast.makeText(
+            context,
+            localizedText(
+                if (granted) "اجازه داده شد؛ دکمه‌ی میکروفون را نگه دارید"
+                else "برای ضبط ویس اجازه‌ی میکروفون لازم است"
+            ),
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    fun hasMicPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun sendVoice(file: File, durationMs: Long) {
+        sending = true
+        error = ""
+
+        scope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                try { file.readBytes() } catch (_: Exception) { null }
+            }
+            file.delete()
+
+            if (bytes == null || bytes.isEmpty()) {
+                sending = false
+                error = "ارسال فایل ناموفق بود"
+                return@launch
+            }
+
+            ApiClient.sendAttachment(
+                token,
+                chat.id,
+                "voice_" + durationMs + ".m4a",
+                "audio/mp4",
+                bytes,
+                "",
+                replyingTo?.id,
+                "voice"
+            ) { result ->
+                sending = false
+
+                result.onSuccess {
+                    replyingTo = null
+                    loadMessages()
+                    onRefreshChats()
+                }
+
+                result.onFailure {
+                    error = it.message ?: "ارسال فایل ناموفق بود"
+                }
+            }
+        }
+    }
+
+    fun startRecording() {
+        if (sending || recording) return
+
+        VoicePlayer.stop()
+
+        if (voiceRecorder.start()) {
+            recordLevels.clear()
+            recordMs = 0L
+            recordArmed = false
+            recording = true
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+        } else {
+            Toast.makeText(context, localizedText("شروع ضبط ممکن نشد"), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun finishRecording(cancel: Boolean) {
+        if (!recording) return
+
+        recording = false
+        recordArmed = false
+
+        val result = voiceRecorder.stop()
+
+        if (cancel) {
+            result?.first?.delete()
+            return
+        }
+
+        if (result == null || result.second < 800) {
+            result?.first?.delete()
+            Toast.makeText(
+                context,
+                localizedText("برای ضبط ویس، دکمه‌ی میکروفون را نگه دارید"),
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        sendVoice(result.first, result.second)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            voiceRecorder.cancel()
+            VoicePlayer.stop()
+        }
+    }
+
+    LaunchedEffect(recording) {
+        while (recording) {
+            recordMs = voiceRecorder.elapsedMs()
+
+            recordLevels.add((voiceRecorder.amplitude() / 11000f).coerceIn(0.08f, 1f))
+            while (recordLevels.size > 24) recordLevels.removeAt(0)
+
+            if (recordMs >= 10 * 60 * 1000L) {
+                finishRecording(false)
+                break
+            }
+
+            delay(80)
+        }
+    }
+
     var showAttachMenu by remember { mutableStateOf(false) }
 
     var pendingFile by remember { mutableStateOf<PickedFile?>(null) }
     var pendingCaption by remember { mutableStateOf("") }
 
-    fun preparePickedFile(uri: Uri) {
+    fun preparePickedFile(uri: Uri, kind: String = "") {
         error = ""
 
         scope.launch {
@@ -3560,6 +4375,10 @@ private fun ChatScreen(
 
             if (picked == null) {
                 error = "خواندن فایل ناموفق بود یا حجم آن بیشتر از ۲۵ مگابایت است"
+            } else if (kind.isNotBlank()) {
+                var fixedName = picked.name
+                if (kind == "video" && !fixedName.contains('.')) fixedName += ".mp4"
+                pendingFile = PickedFile(fixedName, picked.mime, picked.bytes, kind)
             } else {
                 pendingFile = picked
             }
@@ -3580,7 +4399,8 @@ private fun ChatScreen(
             picked.mime,
             picked.bytes,
             pendingCaption.trim(),
-            replyingTo?.id
+            replyingTo?.id,
+            picked.kind
         ) { result ->
             sending = false
 
@@ -3608,6 +4428,12 @@ private fun ChatScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) preparePickedFile(uri)
+    }
+
+    val chatVideoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) preparePickedFile(uri, "video")
     }
 
     val chatCropLauncher = rememberLauncherForActivityResult(
@@ -3904,7 +4730,8 @@ private fun ChatScreen(
                     if (
                         !message.isDeleted &&
                         saveUrl != null &&
-                        (message.messageType == "image" || message.messageType == "file")
+                        (message.messageType == "image" || message.messageType == "file" ||
+                            message.messageType == "voice" || message.messageType == "video")
                     ) {
                         TextButton(
                             onClick = {
@@ -4516,103 +5343,210 @@ private fun ChatScreen(
             }
         }
 
+        val hasText = input.isNotBlank()
+
         Row(
             Modifier
                 .fillMaxWidth()
                 .padding(top = 8.dp, bottom = 9.dp)
                 .heightIn(min = 58.dp)
-                .vCard(28.dp)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .vCard(30.dp)
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                Modifier
-                    .size(40.dp)
-                    .background(
-                        androidx.compose.ui.graphics.Brush.linearGradient(listOf(Accent, AccentDeep)),
-                        CircleShape
-                    )
-                    .clickable { sendTextMessage() },
-                contentAlignment = Alignment.Center
-            ) {
-                VText("➤", 18)
+            // دکمه‌ی اصلی: همیشه میکروفون (ویس)؛ وقتی متنی نوشتی، ارسال می‌شود
+            Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+                androidx.compose.animation.Crossfade(
+                    targetState = hasText,
+                    label = "sendOrMic"
+                ) { showSend ->
+                    if (showSend) {
+                        Box(
+                            Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.linearGradient(
+                                        listOf(Accent, AccentDeep)
+                                    ),
+                                    CircleShape
+                                )
+                                .clickable(enabled = !sending) { sendTextMessage() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VIcon(VI.Send, 23.dp, Color.White, 2f)
+                        }
+                    } else {
+                        VoiceMicButton(
+                            rtl = rtlLayout,
+                            recording = recording,
+                            hasPermission = { hasMicPermission() },
+                            onNeedPermission = {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            onStart = { startRecording() },
+                            onArm = { recordArmed = it },
+                            onEnd = { finishRecording(it) }
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.width(10.dp))
 
-            BasicTextField(
-        cursorBrush = SolidColor(Color.White),
-                value = input,
-                onValueChange = { input = it },
-                keyboardOptions = if (ChatPrefs.enterToSend) {
-                    androidx.compose.foundation.text.KeyboardOptions(
-                        imeAction = androidx.compose.ui.text.input.ImeAction.Send
+            if (recording) {
+                val pulse by rememberInfiniteTransition(label = "rec").animateFloat(
+                    initialValue = 0.3f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        androidx.compose.animation.core.tween(650),
+                        RepeatMode.Reverse
+                    ),
+                    label = "recDot"
+                )
+
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .size(10.dp)
+                            .graphicsLayer(alpha = pulse)
+                            .background(Color(0xFFEF5B5B), CircleShape)
                     )
-                } else {
-                    androidx.compose.foundation.text.KeyboardOptions.Default
-                },
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                    onSend = { sendTextMessage() }
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 35.dp),
-                textStyle = TextStyle(
-                            textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Start,
-                    color = Color.White,
-                    fontSize = chatTextSize(14).sp
-                ),
-                decorationBox = { inner ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (input.isEmpty()) {
-                            VText(
-                                "پیامت رو بنویس...",
-                                12,
-                                color = Muted
+
+                    Spacer(Modifier.width(8.dp))
+
+                    VText(formatVoiceTime(recordMs), 15, bold = true, translate = false)
+
+                    Spacer(Modifier.width(12.dp))
+
+                    androidx.compose.foundation.Canvas(
+                        Modifier
+                            .width(84.dp)
+                            .height(24.dp)
+                    ) {
+                        val n = 24
+                        val slot = this.size.width / n
+                        val barWidth = slot * 0.6f
+                        val items = recordLevels.toList()
+                        val first = n - items.size
+
+                        items.forEachIndexed { i, level ->
+                            val h = (level * this.size.height).coerceAtLeast(3.dp.toPx())
+
+                            drawRoundRect(
+                                color = Accent,
+                                topLeft = Offset(
+                                    (first + i) * slot + (slot - barWidth) / 2f,
+                                    (this.size.height - h) / 2f
+                                ),
+                                size = androidx.compose.ui.geometry.Size(barWidth, h),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2f)
                             )
                         }
-
-                        inner()
                     }
-                }
-            )
 
-            Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.weight(1f))
 
-            Box {
-                Box(
-                    Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .clickable(enabled = !sending) {
-                            showAttachMenu = true
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    VText("📎", 20)
-                }
-
-                DropdownMenu(
-                    expanded = showAttachMenu,
-                    onDismissRequest = { showAttachMenu = false },
-                    modifier = Modifier.vCard(16.dp)
-                ) {
-                    DropdownMenuItem(
-                        text = { VText("عکس", 14) },
-                        onClick = {
-                            showAttachMenu = false
-                            chatImagePicker.launch("image/*")
-                        }
+                    VText(
+                        (if (!recordArmed && rtlLayout) "← " else "") +
+                            localizedText(if (recordArmed) "رها کن تا لغو شود" else "برای لغو بکش") +
+                            (if (!recordArmed && !rtlLayout) " →" else ""),
+                        11,
+                        color = if (recordArmed) ErrorColor else Muted,
+                        translate = false
                     )
+                }
+            } else {
+                BasicTextField(
+                    cursorBrush = SolidColor(Color.White),
+                    value = input,
+                    onValueChange = { input = it },
+                    keyboardOptions = if (ChatPrefs.enterToSend) {
+                        androidx.compose.foundation.text.KeyboardOptions(
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Send
+                        )
+                    } else {
+                        androidx.compose.foundation.text.KeyboardOptions.Default
+                    },
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        onSend = { sendTextMessage() }
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 35.dp),
+                    textStyle = TextStyle(
+                        textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                        color = Color.White,
+                        fontSize = chatTextSize(14).sp
+                    ),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (input.isEmpty()) {
+                                VText(
+                                    "پیامت رو بنویس...",
+                                    12,
+                                    color = Muted
+                                )
+                            }
 
-                    DropdownMenuItem(
-                        text = { VText("فایل", 14) },
-                        onClick = {
-                            showAttachMenu = false
-                            chatFilePicker.launch("*/*")
+                            inner()
                         }
-                    )
+                    }
+                )
+
+                Spacer(Modifier.width(4.dp))
+
+                Box {
+                    Box(
+                        Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = !sending) {
+                                showAttachMenu = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        VIcon(VI.Clip, 24.dp, Color.White.copy(alpha = 0.85f), 2f)
+                    }
+
+                    DropdownMenu(
+                        expanded = showAttachMenu,
+                        onDismissRequest = { showAttachMenu = false },
+                        modifier = Modifier.vCard(16.dp)
+                    ) {
+                        DropdownMenuItem(
+                            text = { VText("عکس", 14) },
+                            leadingIcon = { VIcon(VI.Photo, 22.dp, Accent, 2f) },
+                            onClick = {
+                                showAttachMenu = false
+                                chatImagePicker.launch("image/*")
+                            }
+                        )
+
+                        DropdownMenuItem(
+                            text = { VText("ویدیو", 14) },
+                            leadingIcon = { VIcon(VI.Video, 22.dp, Accent, 2f) },
+                            onClick = {
+                                showAttachMenu = false
+                                chatVideoPicker.launch("video/*")
+                            }
+                        )
+
+                        DropdownMenuItem(
+                            text = { VText("فایل", 14) },
+                            leadingIcon = { VIcon(VI.File, 22.dp, Accent, 2f) },
+                            onClick = {
+                                showAttachMenu = false
+                                chatFilePicker.launch("*/*")
+                            }
+                        )
+                    }
                 }
             }
 
@@ -4714,10 +5648,11 @@ private fun MessageBubble(
                     } else {
                         androidx.compose.ui.graphics.SolidColor(OtherMessageColor)
                     },
+                    // گوشه‌ی تیز رو به لبه‌ی صفحه است (پیام من: سمت Start، پیام طرف مقابل: سمت End)
                     if (mine) {
-                        RoundedCornerShape(topStart = 19.dp, topEnd = 19.dp, bottomStart = 19.dp, bottomEnd = 5.dp)
-                    } else {
                         RoundedCornerShape(topStart = 19.dp, topEnd = 19.dp, bottomStart = 5.dp, bottomEnd = 19.dp)
+                    } else {
+                        RoundedCornerShape(topStart = 19.dp, topEnd = 19.dp, bottomStart = 19.dp, bottomEnd = 5.dp)
                     }
                 )
                 .combinedClickable(
@@ -4837,10 +5772,44 @@ private fun MessageBubble(
                     }
                 }
 
+                !message.isDeleted &&
+                    message.messageType == "voice" &&
+                    attachmentUrl != null -> {
+                    VoiceBubble(
+                        message.id,
+                        attachmentDisplayName(message),
+                        attachmentUrl,
+                        mine
+                    )
+                }
+
+                !message.isDeleted &&
+                    message.messageType == "video" &&
+                    attachmentUrl != null -> {
+                    VideoBubble(attachmentDisplayName(message), attachmentUrl)
+
+                    if (attachmentCaption.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        VText(
+                            attachmentCaption,
+                            chatTextSize(14),
+                            modifier = Modifier.widthIn(max = 240.dp),
+                            color = Color.White,
+                            translate = false
+                        )
+                    }
+                }
+
                 else -> {
                     val shownText = when {
                         message.isDeleted ->
                             localizedText("این پیام حذف شده است")
+
+                        message.messageType == "voice" ->
+                            localizedText("🎤 پیام صوتی")
+
+                        message.messageType == "video" ->
+                            localizedText("🎬 ویدیو")
 
                         message.messageType == "image" ->
                             localizedText("📷 تصویر")
@@ -4855,6 +5824,8 @@ private fun MessageBubble(
                     val hasLinks = !message.isDeleted &&
                         message.messageType != "image" &&
                         message.messageType != "file" &&
+                        message.messageType != "voice" &&
+                        message.messageType != "video" &&
                         hasMessageLinks(shownText)
 
                     if (hasLinks) {
@@ -4896,11 +5867,11 @@ private fun MessageBubble(
 
                 if (mine && message.receiptStatus != "none") {
                     Spacer(Modifier.width(4.dp))
-                    VText(
-                        if (message.receiptStatus == "read") "✓✓" else "✓",
-                        10,
-                        color = if (message.receiptStatus == "read") Color(0xFF75B99A) else Color.White.copy(alpha = .75f),
-                        bold = true
+                    VIcon(
+                        if (message.receiptStatus == "read") VI.DoubleCheck else VI.Check,
+                        14.dp,
+                        if (message.receiptStatus == "read") Color(0xFF8FE3B8) else Color.White.copy(alpha = .75f),
+                        2.4f
                     )
                 }
             }
@@ -5914,7 +6885,6 @@ private fun GroupInfoScreen(
                                 mapOf("member_ids" to addedIds)
                             ) {
                                 // پیام سیستمی: «… را به گروه اضافه کرد»
-                                ApiClient.postGroupEvent(token, chat.id, "added", addedIds)
                                 showAdd = false
                                 load()
                             }
@@ -5983,7 +6953,6 @@ private fun GroupInfoScreen(
                         enabled = !busy,
                         onClick = {
                             manage("remove_member", mapOf("user_id" to member.id)) {
-                                ApiClient.postGroupEvent(token, chat.id, "removed", listOf(member.id))
                                 selectedMember = null
                                 load()
                             }
@@ -7267,11 +8236,7 @@ private fun Header(
                 .clickable { onBack() },
             contentAlignment = Alignment.Center
         ) {
-            VText(
-                if (activeLanguage == "fa") "›" else "‹",
-                26,
-                color = Color.White
-            )
+            VIcon(VI.Back, 22.dp, Color.White, 2.4f, mirror = activeLanguage == "fa")
         }
 
         Spacer(Modifier.width(12.dp))
@@ -7894,8 +8859,6 @@ private fun JoinGroupDialog(
                                 ApiClient.joinGroupByInvite(token, inviteToken, true) { result ->
                                     joining = false
                                     result.onSuccess {
-                                        // پیام سیستمی: «… با لینک دعوت به گروه پیوست»
-                                        ApiClient.postGroupEvent(token, it.chatId, "joined")
                                         onJoined(it.chatId)
                                     }
                                     result.onFailure { error = it.message ?: "پیوستن به گروه ناموفق بود" }
@@ -8282,6 +9245,9 @@ private fun messageSnippet(type: String, content: String, deleted: Boolean): Str
         type == "image" -> localizedText("📷 تصویر") +
             (if (content.isNotBlank()) " " + content else "")
         type == "file" -> localizedText("📎 فایل") +
+            (if (content.isNotBlank()) " " + content else "")
+        type == "voice" -> localizedText("🎤 پیام صوتی")
+        type == "video" -> localizedText("🎬 ویدیو") +
             (if (content.isNotBlank()) " " + content else "")
         else -> content
     }

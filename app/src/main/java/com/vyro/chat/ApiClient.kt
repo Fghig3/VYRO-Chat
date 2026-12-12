@@ -584,6 +584,7 @@ object ApiClient {
         fileBytes: ByteArray,
         caption: String,
         replyTo: Int? = null,
+        kind: String = "",
         callback: (Result<Boolean>) -> Unit
     ) {
         Thread {
@@ -615,7 +616,7 @@ object ApiClient {
                         "message_type" to messageType,
                         "content" to caption,
                         "file_name" to fileName
-                    ) + (if (replyTo != null && replyTo > 0) mapOf("reply_to" to replyTo.toString()) else emptyMap())
+                    ) + (if (kind.isNotBlank()) mapOf("kind" to kind) else emptyMap()) + (if (replyTo != null && replyTo > 0) mapOf("reply_to" to replyTo.toString()) else emptyMap())
                 )
 
                 mainHandler.post {
