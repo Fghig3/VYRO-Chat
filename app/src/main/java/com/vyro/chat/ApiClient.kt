@@ -365,7 +365,11 @@ object ApiClient {
                 val chats = mutableListOf<ChatInfo>()
 
                 for (i in 0 until data.length()) {
-                    val item = data.getJSONObject(i)
+                    val rawItem = data.opt(i)
+                    val item = rawItem as? JSONObject
+                        ?: throw Exception(
+                            "ساختار پاسخ گفتگوها در ردیف ${i + 1} نادرست است. نوع دریافتی: ${rawItem?.javaClass?.simpleName ?: "null"}؛ مقدار: ${rawItem?.toString()?.take(300) ?: "null"}"
+                        )
 
                     val chat = ChatInfo(
                         id = item.optInt("id"),
