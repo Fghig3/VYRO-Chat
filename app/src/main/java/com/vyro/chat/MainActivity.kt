@@ -535,28 +535,40 @@ private fun VIcon(
         }
     }
 
-    androidx.compose.foundation.Canvas(
-        Modifier
-            .size(size)
-            .graphicsLayer(scaleX = if (mirror) -1f else 1f)
-    ) {
-        val unit = this.size.width / 24f
+    // رسم برداری مستقیم روی Canvas (بدون graphicsLayer و بدون بیت‌مپ) تا در هر تراکمی تیز بماند.
+    // ضخامت خط به پیکسل واقعی گرد می‌شود تا لبه‌ها محو نشوند.
+    androidx.compose.foundation.Canvas(Modifier.size(size)) {
+        val px = this.size.minDimension
+        val unit = px / 24f
+        val rawStroke = strokeWidth * unit
+        val strokePx = (kotlin.math.round(rawStroke * 2f) / 2f).coerceAtLeast(1.5f)
+        val strokeUnits = strokePx / unit
 
-        withTransform({ scale(unit, unit, Offset.Zero) }) {
-            paths.forEach { (spec, path) ->
-                if (spec.mode == 1) drawPath(path, tint)
-                if (spec.mode == 2) drawPath(path, tint.copy(alpha = 0.28f))
+        val drawIcon: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {
+            withTransform({ scale(unit, unit, Offset.Zero) }) {
+                paths.forEach { (spec, path) ->
+                    if (spec.mode == 1) drawPath(path, tint)
+                    if (spec.mode == 2) drawPath(path, tint.copy(alpha = 0.22f))
 
-                drawPath(
-                    path,
-                    tint,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(
-                        width = strokeWidth,
-                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                        join = androidx.compose.ui.graphics.StrokeJoin.Round
+                    drawPath(
+                        path,
+                        tint,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            width = strokeUnits,
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                            join = androidx.compose.ui.graphics.StrokeJoin.Round
+                        )
                     )
-                )
+                }
             }
+        }
+
+        if (mirror) {
+            scale(-1f, 1f, pivot = Offset(this.size.width / 2f, this.size.height / 2f)) {
+                drawIcon()
+            }
+        } else {
+            drawIcon()
         }
     }
 }
@@ -1231,40 +1243,142 @@ private object LocalContactNames {
     }
 }
 
-private fun formatPresenceLastSeen(value: String?): String? {
-    if (value.isNullOrBlank()) return null
-    return try {
-        val inputFormats = listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd\'T\'HH:mm:ss")
-        val parsed = inputFormats.firstNotNullOfOrNull { pattern ->
-            runCatching {
-                SimpleDateFormat(pattern, Locale.US).apply {
-                    timeZone = TimeZone.getTimeZone("UTC")
-                }.parse(value)
-            }.getOrNull()
-        } ?: return value
-        (
-            if (activeLanguage == "en") {
-                SimpleDateFormat("MMM d, HH:mm", Locale.ENGLISH)
-            } else {
-                SimpleDateFormat("d MMM، HH:mm", Locale("fa"))
-            }
-        ).apply {
-            timeZone = TimeZone.getDefault()
-        }.format(parsed)
-    } catch (_: Exception) {
-        value
+// ======================= تاریخ و زمان (شمسی / میلادی) =======================
+
+private val FA_DIGITS = charArrayOf('۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹')
+
+private fun localizeDigits(text: String): String =
+    if (activeLanguage == "en") text
+    else buildString(text.length) {
+        for (ch in text) append(if (ch in '0'..'9') FA_DIGITS[ch - '0'] else ch)
+    }
+
+private val JALALI_MONTHS = arrayOf(
+    "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
+    "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"
+)
+
+/** تبدیل تاریخ میلادی به شمسی؛ خروجی: سال، ماه (۱..۱۲)، روز */
+private fun gregorianToJalali(gy: Int, gm: Int, gd: Int): Triple<Int, Int, Int> {
+    val gDays = intArrayOf(0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+    val gy2 = if (gm > 2) gy + 1 else gy
+    var days = 355666 + (365 * gy) + ((gy2 + 3) / 4) - ((gy2 + 99) / 100) +
+        ((gy2 + 399) / 400) + gd + gDays[gm - 1]
+    var jy = -1595 + (33 * (days / 12053))
+    days %= 12053
+    jy += 4 * (days / 1461)
+    days %= 1461
+    if (days > 365) {
+        jy += (days - 1) / 365
+        days = (days - 1) % 365
+    }
+    val jm: Int
+    val jd: Int
+    if (days < 186) {
+        jm = 1 + days / 31
+        jd = 1 + days % 31
+    } else {
+        jm = 7 + (days - 186) / 30
+        jd = 1 + (days - 186) % 30
+    }
+    return Triple(jy, jm, jd)
+}
+
+private fun parseServerTime(value: String?): java.util.Date? {
+    if (value.isNullOrBlank() || value == "null") return null
+    val formats = listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss")
+    return formats.firstNotNullOfOrNull { pattern ->
+        runCatching {
+            SimpleDateFormat(pattern, Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.parse(value)
+        }.getOrNull()
     }
 }
 
-// فقط «آخرین بازدید» نمایش داده می‌شود (بدون آنلاین/آفلاین).
-// اگر کاربر دسترسی را بسته باشد یا زمان در دسترس نباشد: «آخرین بازدید به تازگی»
-@Suppress("UNUSED_PARAMETER")
-private fun presenceLabel(isOnline: Boolean?, lastSeen: String?): String {
-    val formatted = formatPresenceLastSeen(lastSeen)
-    return if (formatted != null) {
-        if (activeLanguage == "en") "Last seen: $formatted" else "آخرین بازدید: $formatted"
+private fun clockText(date: java.util.Date): String =
+    localizeDigits(SimpleDateFormat("HH:mm", Locale.US).format(date))
+
+/** تاریخ کامل: فارسی = شمسی، انگلیسی = میلادی. سال جاری بدون سال نمایش داده می‌شود. */
+private fun dateText(date: java.util.Date): String {
+    val cal = java.util.Calendar.getInstance().apply { time = date }
+    val nowCal = java.util.Calendar.getInstance()
+    val sameYear = cal.get(java.util.Calendar.YEAR) == nowCal.get(java.util.Calendar.YEAR)
+
+    return if (activeLanguage == "en") {
+        SimpleDateFormat(if (sameYear) "MMMM d" else "MMMM d, yyyy", Locale.ENGLISH).format(date)
     } else {
-        if (activeLanguage == "en") "Last seen recently" else "آخرین بازدید به تازگی"
+        val (jy, jm, jd) = gregorianToJalali(
+            cal.get(java.util.Calendar.YEAR),
+            cal.get(java.util.Calendar.MONTH) + 1,
+            cal.get(java.util.Calendar.DAY_OF_MONTH)
+        )
+        val (nowJy, _, _) = gregorianToJalali(
+            nowCal.get(java.util.Calendar.YEAR),
+            nowCal.get(java.util.Calendar.MONTH) + 1,
+            nowCal.get(java.util.Calendar.DAY_OF_MONTH)
+        )
+        val base = "$jd ${JALALI_MONTHS[jm - 1]}"
+        localizeDigits(if (jy == nowJy) base else "$base $jy")
+    }
+}
+
+/** تعداد روزهای تقویمی بین امروز و تاریخ داده‌شده (۰ = امروز، ۱ = دیروز) */
+private fun daysAgo(date: java.util.Date): Int {
+    fun startOfDay(d: java.util.Date): Long = java.util.Calendar.getInstance().apply {
+        time = d
+        set(java.util.Calendar.HOUR_OF_DAY, 12)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val diff = startOfDay(java.util.Date()) - startOfDay(date)
+    return Math.round(diff / 86_400_000.0).toInt()
+}
+
+/** سرخط جداکننده‌ی روزها در گفتگو: امروز / دیروز / تاریخ */
+private fun dayHeaderText(date: java.util.Date): String =
+    when (daysAgo(date)) {
+        0 -> if (activeLanguage == "en") "Today" else "امروز"
+        1 -> if (activeLanguage == "en") "Yesterday" else "دیروز"
+        else -> dateText(date)
+    }
+
+/** کلید روز (برای گروه‌بندی پیام‌ها) بر اساس ساعت محلی دستگاه */
+private fun dayKey(date: java.util.Date): Int {
+    val cal = java.util.Calendar.getInstance().apply { time = date }
+    return cal.get(java.util.Calendar.YEAR) * 1000 + cal.get(java.util.Calendar.DAY_OF_YEAR)
+}
+
+/** امروز: فقط ساعت | دیروز: «دیروز + ساعت» | قبل‌تر: تاریخ */
+private fun formatPresenceLastSeen(value: String?): String? {
+    val date = parseServerTime(value) ?: return null
+    return when (daysAgo(date)) {
+        0 -> clockText(date)
+        1 -> if (activeLanguage == "en") "yesterday at ${clockText(date)}" else "دیروز ${clockText(date)}"
+        else -> dateText(date)
+    }
+}
+
+private fun presenceLabel(lastSeen: String?, bucket: String? = null): String {
+    val en = activeLanguage == "en"
+    val formatted = formatPresenceLastSeen(lastSeen)
+
+    if (formatted != null) {
+        val isClockOnly = parseServerTime(lastSeen)?.let { daysAgo(it) == 0 } == true
+        return if (en) {
+            if (isClockOnly) "last seen at $formatted" else "last seen $formatted"
+        } else {
+            "آخرین بازدید $formatted"
+        }
+    }
+
+    // زمان دقیق مخفی است: بازه‌ی تقریبی بر اساس آخرین بازدید واقعی (از سرور)
+    return when (bucket) {
+        "week" -> if (en) "last seen within a week" else "آخرین بازدید ظرف یک هفته اخیر"
+        "month" -> if (en) "last seen within a month" else "آخرین بازدید ظرف یک ماه اخیر"
+        "long_ago" -> if (en) "last seen a long time ago" else "آخرین بازدید خیلی وقت پیش"
+        else -> if (en) "last seen recently" else "آخرین بازدید به تازگی"
     }
 }
 
@@ -1467,6 +1581,8 @@ private val baseTranslations: Map<String, String> = mapOf(
         "ویرایش پیام" to "Edit message", "عملیات پیام" to "Message actions",
         "بستن" to "Close", "انصراف" to "Cancel", "ذخیره" to "Save",
         "حذف" to "Delete", "پیامت رو بنویس..." to "Write a message...",
+        "این پیام برای همه‌ی اعضای گفتگو حذف می‌شود." to "This message will be deleted for everyone in the chat.",
+        "این پیام فقط از گفتگوی تو حذف می‌شود." to "This message will be deleted only from your chat.",
         "هنوز پیامی در این گفتگو نیست" to "No messages in this chat yet",
         "این پیام حذف شده است" to "This message was deleted",
         "این پیام از گفتگوی تمام اعضا حذف می‌شود." to "This message will be deleted for everyone.",
@@ -2719,7 +2835,8 @@ private fun HomeScreen(
                 modifier = Modifier
                     .width(125.dp)
                     .height(48.dp),
-                contentScale = ContentScale.Fit
+                contentScale = ContentScale.Fit,
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.High
             )
 
             Spacer(Modifier.weight(1f))
@@ -4265,24 +4382,52 @@ private fun ChatScreen(
     // پیام‌هایی که همین الان حذف شده‌اند؛ تا ۲۰ ثانیه پاسخ‌های قدیمی سرور آن‌ها را برنمی‌گرداند
     val recentlyDeleted = remember(chat.id) { HashMap<Int, Long>() }
 
+    // ذخیره‌ی محلی پیام‌ها: گفتگو بلافاصله از حافظه باز می‌شود و سرور فقط پیام‌های جدید می‌فرستد
+    val cacheContext = LocalContext.current.applicationContext
+
+    LaunchedEffect(chat.id) {
+        val cached = withContext(Dispatchers.IO) {
+            MessageDiskCache.load(cacheContext, userId, chat.id)
+        }
+        if (cached.isNotEmpty() && messages.isEmpty()) {
+            messages.addAll(cached.filter { !recentlyDeleted.containsKey(it.id) })
+            loading = false
+        }
+    }
+
     fun loadMessages() {
         if (requestRunning) {
             // یک درخواست در حال اجراست؛ بلافاصله بعد از پایانش دوباره بارگذاری می‌شود
-            // (قبلاً پیام تازه‌ارسال‌شده تا ۴ ثانیه دیرتر دیده می‌شد)
             reloadQueued = true
             return
         }
 
         requestRunning = true
 
-        ApiClient.getMessages(token, chat.id) { result ->
+        val afterId = messages.maxOfOrNull { it.id } ?: 0
+
+        ApiClient.syncMessages(token, chat.id, afterId) { result ->
             requestRunning = false
             loading = false
 
-            result.onSuccess { serverMessagesRaw ->
+            result.onSuccess { sync ->
                 val nowMs = android.os.SystemClock.elapsedRealtime()
                 recentlyDeleted.entries.removeAll { nowMs - it.value > 20_000L }
-                val serverMessages = serverMessagesRaw.filter { !recentlyDeleted.containsKey(it.id) }
+
+                val receipts = sync.visibleReceipts
+                val merged: List<ApiClient.ChatMessage> = if (sync.incremental && receipts != null) {
+                    val byId = LinkedHashMap<Int, ApiClient.ChatMessage>()
+                    messages.toList().forEach { old ->
+                        val status = receipts[old.id]
+                        if (status != null) byId[old.id] = old.copy(receiptStatus = status)
+                    }
+                    sync.messages.forEach { byId[it.id] = it }
+                    byId.values.sortedBy { it.id }
+                } else {
+                    sync.messages
+                }
+
+                val serverMessages = merged.filter { !recentlyDeleted.containsKey(it.id) }
 
                 if (loadFailed) {
                     loadFailed = false
@@ -4293,6 +4438,7 @@ private fun ChatScreen(
                 if (serverMessages != messages.toList()) {
                     messages.clear()
                     messages.addAll(serverMessages)
+                    MessageDiskCache.save(cacheContext, userId, chat.id, serverMessages)
                 }
 
                 // «خوانده‌شد» فقط وقتی پیام تازه‌ای از طرف مقابل رسیده ارسال می‌شود
@@ -4612,7 +4758,12 @@ private fun ChatScreen(
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
             if (ChatPrefs.autoScroll || lastScrolledCount == 0) {
-                listState.animateScrollToItem(messages.lastIndex)
+                val dayCount = messages
+                    .mapNotNull { parseServerTime(it.createdAt)?.let { d -> dayKey(d) } }
+                    .distinct().size
+                val lastRow = (messages.size + dayCount - 1).coerceAtLeast(0)
+                if (lastScrolledCount == 0) listState.scrollToItem(lastRow)
+                else listState.animateScrollToItem(lastRow)
             }
         }
         lastScrolledCount = messages.size
@@ -4986,6 +5137,45 @@ private fun ChatScreen(
         )
     }
 
+    if (showDeleteDialog && selectedMessage != null) {
+        AlertDialog(
+            onDismissRequest = { if (!actionLoading) showDeleteDialog = false },
+            containerColor = SurfaceDark,
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Text(
+                    localizedText(if (deleteForEveryone) "حذف برای همه" else "حذف برای من"),
+                    color = Color.White
+                )
+            },
+            text = {
+                Text(
+                    localizedText(
+                        if (deleteForEveryone) "این پیام برای همه‌ی اعضای گفتگو حذف می‌شود."
+                        else "این پیام فقط از گفتگوی تو حذف می‌شود."
+                    ),
+                    color = Muted
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !actionLoading,
+                    onClick = { doDeleteSelected() }
+                ) {
+                    Text(localizedText("حذف"), color = ErrorColor)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !actionLoading,
+                    onClick = { showDeleteDialog = false }
+                ) {
+                    Text(localizedText("انصراف"), color = Muted)
+                }
+            }
+        )
+    }
+
     if (showEditDialog && selectedMessage != null) {
         Dialog(
             onDismissRequest = {
@@ -5223,7 +5413,7 @@ private fun ChatScreen(
                         )
                     } else {
                         VText(
-                            presenceLabel(null, chat.otherUserLastSeen),
+                            presenceLabel(chat.otherUserLastSeen, chat.otherUserLastSeenBucket),
                             10,
                             color = Muted,
                             maxLines = 1
@@ -5345,6 +5535,24 @@ private fun ChatScreen(
                 else -> {
                     val visibleMessages = if (searchQuery.isBlank()) messages.toList() else
                         messages.filter { it.messageType != "system" && it.content.contains(searchQuery, ignoreCase = true) }
+                    // پیام‌ها بر اساس روز ارسال دسته‌بندی می‌شوند (امروز / دیروز / تاریخ)
+                    val chatRows: List<Any> = remember(visibleMessages, activeLanguage) {
+                        val rows = ArrayList<Any>(visibleMessages.size + 8)
+                        var lastKey = Int.MIN_VALUE
+                        for (m in visibleMessages) {
+                            val date = parseServerTime(m.createdAt)
+                            if (date != null) {
+                                val key = dayKey(date)
+                                if (key != lastKey) {
+                                    lastKey = key
+                                    rows.add(DayHeader(key, dayHeaderText(date)))
+                                }
+                            }
+                            rows.add(m)
+                        }
+                        rows
+                    }
+
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
@@ -5352,32 +5560,52 @@ private fun ChatScreen(
                         contentPadding = PaddingValues(vertical = 12.dp)
                     ) {
                         items(
-                            visibleMessages,
-                            key = { it.id }
-                        ) { message ->
-                            MessageBubble(
-                                message = message,
-                                mine = message.senderId == userId,
-                                myUserId = userId,
-                                isGroup = chat.type == "group",
-                                onLongPress = {
-                                    if (!message.isDeleted && message.messageType != "system") {
-                                        selectedMessage = message
-                                        showActions = true
-                                    }
-                                },
-                                onMention = onMention,
-                                onInvite = onInvite,
-                                onSenderClick = { senderId ->
-                                    onOpenProfile(senderId.toString())
-                                },
-                                onReplyClick = { targetId ->
-                                    val index = visibleMessages.indexOfFirst { it.id == targetId }
-                                    if (index >= 0) {
-                                        scope.launch { listState.animateScrollToItem(index) }
+                            chatRows,
+                            key = { row ->
+                                if (row is DayHeader) "day_${row.key}" else (row as ApiClient.ChatMessage).id
+                            }
+                        ) { row ->
+                            if (row is DayHeader) {
+                                Box(
+                                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                                    ) {
+                                        VText(row.label, 11, color = Color.White.copy(alpha = 0.85f), bold = true, translate = false)
                                     }
                                 }
-                            )
+                            } else {
+                                val message = row as ApiClient.ChatMessage
+                                MessageBubble(
+                                    message = message,
+                                    mine = message.senderId == userId,
+                                    myUserId = userId,
+                                    isGroup = chat.type == "group",
+                                    onLongPress = {
+                                        if (!message.isDeleted && message.messageType != "system") {
+                                            selectedMessage = message
+                                            showActions = true
+                                        }
+                                    },
+                                    onMention = onMention,
+                                    onInvite = onInvite,
+                                    onSenderClick = { senderId ->
+                                        onOpenProfile(senderId.toString())
+                                    },
+                                    onReplyClick = { targetId ->
+                                        val index = chatRows.indexOfFirst {
+                                            it is ApiClient.ChatMessage && it.id == targetId
+                                        }
+                                        if (index >= 0) {
+                                            scope.launch { listState.animateScrollToItem(index) }
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -5469,7 +5697,7 @@ private fun ChatScreen(
                                 .clickable(enabled = !sending) { sendTextMessage() },
                             contentAlignment = Alignment.Center
                         ) {
-                            VIcon(VI.Send, 24.dp, Color.White, 2f, mirror = activeLanguage == "fa")
+                            VIcon(VI.Send, 24.dp, Color.White, 2f, mirror = activeLanguage != "fa")
                         }
                     } else {
                         VoiceMicButton(
@@ -8172,7 +8400,7 @@ private fun ProfileAvatar(
                     .clip(CircleShape)
                     .background(OtherMessageColor, CircleShape),
                 contentScale = ContentScale.Crop,
-                filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.High
             )
         } else {
             VText(
@@ -8492,27 +8720,8 @@ private fun VButton(
 }
 
 private fun formatTime(value: String?): String {
-    if (value.isNullOrBlank() || value == "null") {
-        return ""
-    }
-
-    return try {
-        val input = SimpleDateFormat(
-            "yyyy-MM-dd HH:mm:ss",
-            Locale.US
-        )
-
-        input.timeZone = TimeZone.getTimeZone("UTC")
-        val date = input.parse(value) ?: return value
-
-        SimpleDateFormat(
-            "HH:mm",
-            Locale.getDefault()
-        ).format(date)
-
-    } catch (_: Exception) {
-        value
-    }
+    val date = parseServerTime(value) ?: return if (value.isNullOrBlank() || value == "null") "" else value
+    return clockText(date)
 }
 
 // ======================================================================
@@ -9207,8 +9416,44 @@ private fun StoreScreen() {
  * آدرس عکس با هر تغییر پروفایل عوض می‌شود، پس کلید کش همان آدرس است
  * و فقط وقتی عکس عوض شود دوباره دانلود می‌شود.
  */
+/** کش دیسکی پیام‌ها (آخرین ۱۰۰ پیام هر گفتگو برای هر حساب) */
+private data class DayHeader(val key: Int, val label: String)
+
+private object MessageDiskCache {
+    private fun fileFor(context: Context, userId: Int, chatId: Int): File {
+        val dir = File(context.filesDir, "msg_cache").apply { mkdirs() }
+        return File(dir, "u${userId}_c${chatId}.json")
+    }
+
+    fun load(context: Context, userId: Int, chatId: Int): List<ApiClient.ChatMessage> {
+        return try {
+            val file = fileFor(context, userId, chatId)
+            if (!file.exists()) return emptyList()
+            val array = org.json.JSONArray(file.readText())
+            (0 until array.length()).map { ApiClient.messageFromJson(array.getJSONObject(it)) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun save(context: Context, userId: Int, chatId: Int, list: List<ApiClient.ChatMessage>) {
+        val snapshot = list.takeLast(100)
+        Thread {
+            try {
+                val array = org.json.JSONArray()
+                snapshot.forEach { array.put(ApiClient.messageToJson(it)) }
+                val file = fileFor(context, userId, chatId)
+                val temp = File(file.parentFile, file.name + ".tmp")
+                temp.writeText(array.toString())
+                if (!temp.renameTo(file)) temp.delete()
+            } catch (_: Exception) {
+            }
+        }.start()
+    }
+}
+
 private object AvatarCache {
-    private const val MAX_SIDE = 512
+    private const val MAX_SIDE = 768
     private const val MAX_DISK_BYTES = 40L * 1024 * 1024
 
     private val memory = object : android.util.LruCache<String, Bitmap>(24 * 1024 * 1024) {

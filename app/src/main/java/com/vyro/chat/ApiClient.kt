@@ -41,6 +41,7 @@ object ApiClient {
         val unreadCount: Int = 0,
         val otherUserIsOnline: Boolean? = null,
         val otherUserLastSeen: String? = null,
+        val otherUserLastSeenBucket: String? = null,
         val isSaved: Boolean = false
     )
 
@@ -420,6 +421,7 @@ object ApiClient {
                         unreadCount = item.optInt("unread_count", 0).coerceAtLeast(0),
                         otherUserIsOnline = if (item.has("other_user_is_online") && !item.isNull("other_user_is_online")) item.optBoolean("other_user_is_online") else null,
                         otherUserLastSeen = nullableString(item, "other_user_last_seen"),
+                        otherUserLastSeenBucket = nullableString(item, "other_user_last_seen_bucket"),
                         isSaved = item.optInt("is_saved", 0) == 1
                     )
 
@@ -463,75 +465,111 @@ object ApiClient {
         }.start()
     }
 
-    // دریافت پیام‌های گفتگو
+    // نتیجه‌ی همگام‌سازی پیام‌ها: پیام‌های دریافتی + (در حالت افزایشی) فهرست پیام‌های فعلی
+    data class MessageSync(
+        val messages: List<ChatMessage>,
+        val incremental: Boolean,
+        val visibleReceipts: Map<Int, String>?
+    )
+
+    private fun parseMessage(item: JSONObject): ChatMessage = ChatMessage(
+        id = item.optInt("id"),
+        chatId = item.optInt("chat_id"),
+        senderId = item.optInt("sender_id"),
+        senderName = item.optString("sender_name"),
+        messageType = item.optString("message_type"),
+        content = item.optString("content"),
+        fileUrl = nullableString(item, "file_url"),
+        replyTo = nullableInt(item, "reply_to"),
+        isEdited = item.optInt("is_edited") == 1,
+        isDeleted = item.optInt("is_deleted") == 1,
+        createdAt = item.optString("created_at"),
+        receiptStatus = item.optString("receipt_status", "none"),
+        replySenderId = nullableInt(item, "reply_sender_id"),
+        replySenderName = nullableString(item, "reply_sender_name"),
+        replyType = nullableString(item, "reply_type"),
+        replyContent = nullableString(item, "reply_content"),
+        replyDeleted = item.optInt("reply_deleted", 0) == 1,
+        forwardedFromName = nullableString(item, "forwarded_from_name")
+    )
+
+    fun messageToJson(m: ChatMessage): JSONObject = JSONObject()
+        .put("id", m.id)
+        .put("chat_id", m.chatId)
+        .put("sender_id", m.senderId)
+        .put("sender_name", m.senderName)
+        .put("message_type", m.messageType)
+        .put("content", m.content)
+        .put("file_url", m.fileUrl ?: JSONObject.NULL)
+        .put("reply_to", m.replyTo ?: JSONObject.NULL)
+        .put("is_edited", if (m.isEdited) 1 else 0)
+        .put("is_deleted", if (m.isDeleted) 1 else 0)
+        .put("created_at", m.createdAt)
+        .put("receipt_status", m.receiptStatus)
+        .put("reply_sender_id", m.replySenderId ?: JSONObject.NULL)
+        .put("reply_sender_name", m.replySenderName ?: JSONObject.NULL)
+        .put("reply_type", m.replyType ?: JSONObject.NULL)
+        .put("reply_content", m.replyContent ?: JSONObject.NULL)
+        .put("reply_deleted", if (m.replyDeleted) 1 else 0)
+        .put("forwarded_from_name", m.forwardedFromName ?: JSONObject.NULL)
+
+    fun messageFromJson(item: JSONObject): ChatMessage = parseMessage(item)
+
+    // دریافت پیام‌های گفتگو؛ با afterId فقط پیام‌های جدید/ویرایش‌شده می‌آیند
+    fun syncMessages(
+        token: String,
+        chatId: Int,
+        afterId: Int,
+        callback: (Result<MessageSync>) -> Unit
+    ) {
+        Thread {
+            try {
+                val json = request(
+                    BASE_URL + "get_messages.php?chat_id=$chatId" +
+                        (if (afterId > 0) "&after_id=$afterId" else ""),
+                    "GET",
+                    token
+                )
+
+                val data = json.optJSONArray("data") ?: JSONArray()
+                val messages = mutableListOf<ChatMessage>()
+                for (i in 0 until data.length()) {
+                    messages.add(parseMessage(data.getJSONObject(i)))
+                }
+
+                val visibleArray = json.optJSONArray("visible")
+                val receipts: Map<Int, String>? = if (visibleArray != null) {
+                    val map = LinkedHashMap<Int, String>()
+                    for (i in 0 until visibleArray.length()) {
+                        val row = visibleArray.getJSONObject(i)
+                        map[row.optInt("id")] = row.optString("receipt_status", "none")
+                    }
+                    map
+                } else null
+
+                val result = MessageSync(
+                    messages = messages,
+                    incremental = json.optBoolean("incremental", false) && receipts != null,
+                    visibleReceipts = receipts
+                )
+
+                mainHandler.post { callback(Result.success(result)) }
+
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
+            }
+        }.start()
+    }
+
+    // دریافت کامل پیام‌های گفتگو (سازگار با کد قدیمی)
     fun getMessages(
         token: String,
         chatId: Int,
         callback: (Result<List<ChatMessage>>) -> Unit
     ) {
-        Thread {
-            try {
-                val json = request(
-                    BASE_URL + "get_messages.php?chat_id=$chatId",
-                    "GET",
-                    token
-                )
-
-                val data =
-                    json.optJSONArray("data") ?: JSONArray()
-
-                val messages = mutableListOf<ChatMessage>()
-
-                for (i in 0 until data.length()) {
-                    val item = data.getJSONObject(i)
-
-                    messages.add(
-                        ChatMessage(
-                            id = item.optInt("id"),
-                            chatId = item.optInt("chat_id"),
-                            senderId = item.optInt("sender_id"),
-                            senderName = item.optString("sender_name"),
-                            messageType = item.optString("message_type"),
-                            content = item.optString("content"),
-
-                            fileUrl = nullableString(
-                                item,
-                                "file_url"
-                            ),
-
-                            replyTo = nullableInt(
-                                item,
-                                "reply_to"
-                            ),
-
-                            isEdited =
-                                item.optInt("is_edited") == 1,
-
-                            isDeleted =
-                                item.optInt("is_deleted") == 1,
-
-                            createdAt = item.optString("created_at"),
-                            receiptStatus = item.optString("receipt_status", "none"),
-                            replySenderId = nullableInt(item, "reply_sender_id"),
-                            replySenderName = nullableString(item, "reply_sender_name"),
-                            replyType = nullableString(item, "reply_type"),
-                            replyContent = nullableString(item, "reply_content"),
-                            replyDeleted = item.optInt("reply_deleted", 0) == 1,
-                            forwardedFromName = nullableString(item, "forwarded_from_name")
-                        )
-                    )
-                }
-
-                mainHandler.post {
-                    callback(Result.success(messages))
-                }
-
-            } catch (e: Exception) {
-                mainHandler.post {
-                    callback(Result.failure(e))
-                }
-            }
-        }.start()
+        syncMessages(token, chatId, 0) { result ->
+            callback(result.map { it.messages })
+        }
     }
 
     // ارسال پیام متنی
