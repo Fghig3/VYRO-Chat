@@ -88,6 +88,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -2836,7 +2837,6 @@ private fun HomeScreen(
                     .width(125.dp)
                     .height(48.dp),
                 contentScale = ContentScale.Fit,
-                filterQuality = androidx.compose.ui.graphics.FilterQuality.High
             )
 
             Spacer(Modifier.weight(1f))
