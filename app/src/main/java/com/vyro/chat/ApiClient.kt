@@ -42,6 +42,8 @@ object ApiClient {
         val otherUserIsOnline: Boolean? = null,
         val otherUserLastSeen: String? = null,
         val otherUserLastSeenBucket: String? = null,
+        val isMuted: Boolean = false,
+        val mutedUntil: String? = null,
         val isSaved: Boolean = false
     )
 
@@ -365,11 +367,7 @@ object ApiClient {
                 val chats = mutableListOf<ChatInfo>()
 
                 for (i in 0 until data.length()) {
-                    val rawItem = data.opt(i)
-                    val item = rawItem as? JSONObject
-                        ?: throw Exception(
-                            "ساختار پاسخ گفتگوها در ردیف ${i + 1} نادرست است. نوع دریافتی: ${rawItem?.javaClass?.simpleName ?: "null"}؛ مقدار: ${rawItem?.toString()?.take(300) ?: "null"}"
-                        )
+                    val item = data.getJSONObject(i)
 
                     val chat = ChatInfo(
                         id = item.optInt("id"),
@@ -426,6 +424,8 @@ object ApiClient {
                         otherUserIsOnline = if (item.has("other_user_is_online") && !item.isNull("other_user_is_online")) item.optBoolean("other_user_is_online") else null,
                         otherUserLastSeen = nullableString(item, "other_user_last_seen"),
                         otherUserLastSeenBucket = nullableString(item, "other_user_last_seen_bucket"),
+                        isMuted = item.optInt("is_muted", 0) == 1,
+                        mutedUntil = nullableString(item, "muted_until"),
                         isSaved = item.optInt("is_saved", 0) == 1
                     )
 
@@ -627,6 +627,11 @@ object ApiClient {
         caption: String,
         replyTo: Int? = null,
         kind: String = "",
+        thumb: ByteArray? = null,
+        width: Int = 0,
+        height: Int = 0,
+        durationMs: Long = 0L,
+        onProgress: ((Float) -> Unit)? = null,
         callback: (Result<Boolean>) -> Unit
     ) {
         Thread {
@@ -646,6 +651,22 @@ object ApiClient {
                 val messageType =
                     if (mimeType.startsWith("image/")) "image" else "file"
 
+                val progressCallback = onProgress
+                val forwarder: ((Float) -> Unit)? = if (progressCallback == null) {
+                    null
+                } else {
+                    fun(p: Float) {
+                        mainHandler.post { progressCallback(p) }
+                    }
+                }
+
+                val mediaFields = HashMap<String, String>()
+                if (width > 0 && height > 0) {
+                    mediaFields["width"] = width.toString()
+                    mediaFields["height"] = height.toString()
+                }
+                if (durationMs > 0L) mediaFields["duration_ms"] = durationMs.toString()
+
                 postMultipart(
                     endpoint = "send_attachment.php",
                     token = token,
@@ -658,7 +679,12 @@ object ApiClient {
                         "message_type" to messageType,
                         "content" to caption,
                         "file_name" to fileName
-                    ) + (if (kind.isNotBlank()) mapOf("kind" to kind) else emptyMap()) + (if (replyTo != null && replyTo > 0) mapOf("reply_to" to replyTo.toString()) else emptyMap())
+                    ) + (if (kind.isNotBlank()) mapOf("kind" to kind) else emptyMap()) + (if (replyTo != null && replyTo > 0) mapOf("reply_to" to replyTo.toString()) else emptyMap()) + mediaFields,
+                    extraFileField = if (thumb != null) "thumb" else null,
+                    extraFileName = "thumb.jpg",
+                    extraMime = "image/jpeg",
+                    extraBytes = thumb,
+                    onProgress = forwarder
                 )
 
                 mainHandler.post {
@@ -841,6 +867,81 @@ object ApiClient {
     }
 
     // اعلام حضور کاربر (ضربان هر چند ثانیه) و خروج
+    data class PushRegistration(
+        val url: String,
+        val clientToken: String,
+        val enabled: Boolean
+    )
+
+    // ثبت‌نام اعلان: سرور حساب Gotify کاربر را می‌سازد و آدرس + توکن اتصال را برمی‌گرداند
+    fun registerPush(
+        token: String,
+        reset: Boolean,
+        callback: (Result<PushRegistration>) -> Unit
+    ) {
+        Thread {
+            try {
+                val body = JSONObject()
+                    .put("action", "register")
+                    .put("reset", reset)
+
+                val json = request(BASE_URL + "push_register.php", "POST", token, body)
+                val push = json.getJSONObject("push")
+
+                val result = PushRegistration(
+                    url = push.getString("url"),
+                    clientToken = push.getString("client_token"),
+                    enabled = push.optBoolean("enabled", true)
+                )
+
+                mainHandler.post { callback(Result.success(result)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
+            }
+        }.start()
+    }
+
+    // روشن/خاموش‌کردن کامل اعلان برای این حساب (سرور دیگر پیامی به Gotify نمی‌فرستد)
+    fun setPushEnabled(
+        token: String,
+        enabled: Boolean,
+        callback: (Result<Boolean>) -> Unit = {}
+    ) {
+        Thread {
+            try {
+                val body = JSONObject()
+                    .put("action", "set_enabled")
+                    .put("enabled", enabled)
+
+                request(BASE_URL + "push_register.php", "POST", token, body)
+                mainHandler.post { callback(Result.success(true)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
+            }
+        }.start()
+    }
+
+    // بی‌صدا کردن اعلان یک گفتگو: seconds = 0 فعال، -1 همیشه، عدد مثبت = مدت (ثانیه)
+    fun muteChat(
+        token: String,
+        chatId: Int,
+        seconds: Int,
+        callback: (Result<Boolean>) -> Unit
+    ) {
+        Thread {
+            try {
+                val body = JSONObject()
+                    .put("chat_id", chatId)
+                    .put("seconds", seconds)
+
+                request(BASE_URL + "mute_chat.php", "POST", token, body)
+                mainHandler.post { callback(Result.success(true)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
+            }
+        }.start()
+    }
+
     fun setPresence(
         token: String,
         isOnline: Boolean,
@@ -1710,6 +1811,217 @@ object ApiClient {
         }
     }
 
+    // ======================= فروشگاه (Vyro Business) =======================
+
+    data class ShopChannel(
+        val id: Int,
+        val ownerId: Int,
+        val slug: String,
+        val name: String,
+        val avatarUrl: String?
+    )
+
+    data class ShopProduct(
+        val id: Int,
+        val title: String,
+        val price: Long,
+        val oldPrice: Long?,
+        val availability: String,
+        val coverUrl: String?,
+        val category: String,
+        val isNew: Boolean,
+        val channel: ShopChannel
+    )
+
+    data class ShopPage(
+        val products: List<ShopProduct>,
+        val total: Int,
+        val hasMore: Boolean
+    )
+
+    data class ShopChannelDetail(
+        val id: Int,
+        val ownerId: Int,
+        val slug: String,
+        val name: String,
+        val description: String,
+        val avatarUrl: String?,
+        val city: String,
+        val category: String,
+        val memberCount: Int,
+        val role: String?
+    )
+
+    data class ShopProductDetail(
+        val id: Int,
+        val title: String,
+        val description: String,
+        val price: Long?,
+        val oldPrice: Long?,
+        val availability: String,
+        val sku: String,
+        val views: Int,
+        val images: List<String>,
+        val attributes: JSONObject,
+        val channel: ShopChannelDetail
+    )
+
+    fun absoluteUrl(path: String?): String? {
+        if (path.isNullOrBlank()) return null
+        return if (path.startsWith("http")) path else BASE_URL + path
+    }
+
+    private fun shopStr(o: JSONObject, key: String): String? {
+        if (!o.has(key) || o.isNull(key)) return null
+        return o.optString(key).ifBlank { null }
+    }
+
+    private fun parseShopProduct(o: JSONObject): ShopProduct {
+        val ch = o.optJSONObject("channel") ?: JSONObject()
+
+        return ShopProduct(
+            id = o.optInt("id"),
+            title = o.optString("title"),
+            price = o.optLong("price", 0L),
+            oldPrice = if (o.isNull("old_price")) null else o.optLong("old_price"),
+            availability = o.optString("availability", "available"),
+            coverUrl = absoluteUrl(shopStr(o, "cover_url")),
+            category = o.optString("category", "other"),
+            isNew = o.optBoolean("is_new", false),
+            channel = ShopChannel(
+                ch.optInt("id"),
+                ch.optInt("owner_id"),
+                ch.optString("slug"),
+                ch.optString("name"),
+                absoluteUrl(shopStr(ch, "avatar_url"))
+            )
+        )
+    }
+
+    fun shopProducts(
+        token: String,
+        query: String,
+        category: String,
+        minPrice: Long?,
+        maxPrice: Long?,
+        sort: String,
+        onlyAvailable: Boolean,
+        offset: Int,
+        limit: Int,
+        callback: (Result<ShopPage>) -> Unit
+    ) {
+        Thread {
+            try {
+                val sb = StringBuilder(BASE_URL + "biz_shop.php?action=list")
+                sb.append("&limit=").append(limit)
+                sb.append("&offset=").append(offset)
+                sb.append("&sort=").append(URLEncoder.encode(sort, "UTF-8"))
+                if (query.isNotBlank()) sb.append("&q=").append(URLEncoder.encode(query.trim(), "UTF-8"))
+                if (category.isNotBlank()) sb.append("&category=").append(URLEncoder.encode(category, "UTF-8"))
+                if (minPrice != null && minPrice > 0) sb.append("&min_price=").append(minPrice)
+                if (maxPrice != null && maxPrice > 0) sb.append("&max_price=").append(maxPrice)
+                if (onlyAvailable) sb.append("&available=1")
+
+                val json = request(sb.toString(), "GET", token)
+                val arr = json.optJSONArray("products") ?: org.json.JSONArray()
+                val list = ArrayList<ShopProduct>()
+                for (i in 0 until arr.length()) {
+                    list.add(parseShopProduct(arr.getJSONObject(i)))
+                }
+
+                val page = ShopPage(
+                    list,
+                    json.optInt("total", list.size),
+                    json.optBoolean("has_more", false)
+                )
+                mainHandler.post { callback(Result.success(page)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
+            }
+        }.start()
+    }
+
+    fun shopProductDetail(
+        token: String,
+        productId: Int,
+        callback: (Result<ShopProductDetail>) -> Unit
+    ) {
+        Thread {
+            try {
+                val json = request(BASE_URL + "biz_products.php?action=detail&id=" + productId, "GET", token)
+                val p = json.getJSONObject("product")
+                val c = json.getJSONObject("channel")
+                val channelId = c.optInt("id")
+
+                // نقش من و تعداد اعضا از اطلاعات کانال
+                var role: String? = null
+                var members = 0
+                try {
+                    val cd = request(BASE_URL + "biz_channels.php?action=detail&id=" + channelId, "GET", token)
+                    val ch = cd.optJSONObject("channel")
+                    if (ch != null) {
+                        role = shopStr(ch, "role")
+                        members = ch.optInt("member_count", 0)
+                    }
+                } catch (_: Exception) {
+                }
+
+                val imgs = ArrayList<String>()
+                val arr = p.optJSONArray("images") ?: org.json.JSONArray()
+                for (i in 0 until arr.length()) {
+                    absoluteUrl(arr.optString(i))?.let { imgs.add(it) }
+                }
+
+                val detail = ShopProductDetail(
+                    id = p.optInt("id"),
+                    title = p.optString("title"),
+                    description = shopStr(p, "description") ?: "",
+                    price = if (p.isNull("price")) null else p.optLong("price"),
+                    oldPrice = if (p.isNull("old_price")) null else p.optLong("old_price"),
+                    availability = p.optString("availability", "available"),
+                    sku = shopStr(p, "sku") ?: "",
+                    views = p.optInt("views", 0),
+                    images = imgs,
+                    attributes = p.optJSONObject("attributes") ?: JSONObject(),
+                    channel = ShopChannelDetail(
+                        id = channelId,
+                        ownerId = c.optInt("owner_id"),
+                        slug = c.optString("slug"),
+                        name = c.optString("name"),
+                        description = shopStr(c, "description") ?: "",
+                        avatarUrl = absoluteUrl(shopStr(c, "avatar_url")),
+                        city = shopStr(c, "city") ?: "",
+                        category = c.optString("category", "other"),
+                        memberCount = members,
+                        role = role
+                    )
+                )
+                mainHandler.post { callback(Result.success(detail)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
+            }
+        }.start()
+    }
+
+    fun shopChannelMembership(
+        token: String,
+        channelId: Int,
+        join: Boolean,
+        callback: (Result<Boolean>) -> Unit
+    ) {
+        Thread {
+            try {
+                val body = JSONObject()
+                    .put("action", if (join) "join" else "leave")
+                    .put("channel_id", channelId)
+                request(BASE_URL + "biz_channels.php", "POST", token, body)
+                mainHandler.post { callback(Result.success(true)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
+            }
+        }.start()
+    }
+
     const val MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 
     // آپلود multipart عمومی (عکس و فایل دلخواه)
@@ -1720,7 +2032,12 @@ object ApiClient {
         fileName: String,
         mimeType: String,
         fileBytes: ByteArray,
-        fields: Map<String, String>
+        fields: Map<String, String>,
+        extraFileField: String? = null,
+        extraFileName: String = "",
+        extraMime: String = "",
+        extraBytes: ByteArray? = null,
+        onProgress: ((Float) -> Unit)? = null
     ): JSONObject {
 
         val boundary = "VyroBoundary${System.currentTimeMillis()}"
@@ -1762,7 +2079,27 @@ object ApiClient {
             val lineEnd = "\r\n".toByteArray(Charsets.UTF_8)
             val closing = "--$boundary--\r\n".toByteArray(Charsets.UTF_8)
 
+            // بخش اختیاری دوم (تامبنیل)
+            val extraHeader: ByteArray? =
+                if (extraFileField != null && extraBytes != null) {
+                    (
+                        "--$boundary\r\n" +
+                        "Content-Disposition: form-data; name=\"$extraFileField\"; filename=\"$extraFileName\"\r\n" +
+                        "Content-Type: $extraMime\r\n\r\n"
+                    ).toByteArray(Charsets.UTF_8)
+                } else {
+                    null
+                }
+
+            val extraTotal: Long =
+                if (extraHeader != null && extraBytes != null) {
+                    (extraHeader.size + extraBytes.size + lineEnd.size).toLong()
+                } else {
+                    0L
+                }
+
             val total = fieldParts.sumOf { it.size.toLong() } +
+                extraTotal +
                 fileHeader.size + fileBytes.size + lineEnd.size + closing.size
 
             // بدون بافر کردن کل بدنه در حافظه
@@ -1770,8 +2107,32 @@ object ApiClient {
 
             connection.outputStream.use { output ->
                 fieldParts.forEach { output.write(it) }
+
+                if (extraHeader != null && extraBytes != null) {
+                    output.write(extraHeader)
+                    output.write(extraBytes)
+                    output.write(lineEnd)
+                }
+
                 output.write(fileHeader)
-                output.write(fileBytes)
+
+                // ارسال تکه‌تکه تا درصد پیشرفت گزارش شود
+                var written = 0
+                var lastPercent = -1
+                val chunk = 32 * 1024
+
+                while (written < fileBytes.size) {
+                    val count = minOf(chunk, fileBytes.size - written)
+                    output.write(fileBytes, written, count)
+                    written += count
+
+                    val percent = (written * 100L / fileBytes.size).toInt()
+                    if (onProgress != null && percent != lastPercent) {
+                        lastPercent = percent
+                        onProgress(written.toFloat() / fileBytes.size)
+                    }
+                }
+
                 output.write(lineEnd)
                 output.write(closing)
             }

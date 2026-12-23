@@ -38,6 +38,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -53,6 +55,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -76,6 +80,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -88,7 +95,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -443,7 +449,10 @@ private fun leaveGroupWithNotice(
 
 private enum class VI {
     Send, Mic, Clip, Photo, Video, File, Play, Pause, Close, Download,
-    Stop, Trash, Check, DoubleCheck, Back, Chats, Contacts, Store, Settings, Bookmark
+    Stop, Trash, Check, DoubleCheck, Back, Chats, Contacts, Store, Settings, Bookmark, More,
+    Bell, BellOff,
+    Search, Plus, Minus, Cart, Sort, Grid, Package, ExternalLink, Tag,
+    Shirt, Mobile, Coffee, Home, Heart, Book, Tool, Feather
 }
 
 // mode: 0 = فقط خط، 1 = توپر، 2 = پرشدگی ملایم + خط
@@ -498,6 +507,81 @@ private val iconSpecs: Map<VI, List<IconSpec>> = mapOf(
     ),
     VI.Back to listOf(IconSpec("M15 18l-6-6 6-6")),
     VI.Bookmark to listOf(IconSpec("M9 3h6a4 4 0 0 1 4 4v14l-7-5-7 5V7a4 4 0 0 1 4-4z")),
+    VI.Search to listOf(
+        IconSpec("M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z"),
+        IconSpec("M21 21l-4.35-4.35")
+    ),
+    VI.Plus to listOf(IconSpec("M12 5v14"), IconSpec("M5 12h14")),
+    VI.Minus to listOf(IconSpec("M5 12h14")),
+    VI.Cart to listOf(
+        IconSpec("M10 21a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"),
+        IconSpec("M21 21a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"),
+        IconSpec("M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6")
+    ),
+    VI.Sort to listOf(IconSpec("M3 6h18"), IconSpec("M6 12h12"), IconSpec("M10 18h4")),
+    VI.Grid to listOf(
+        IconSpec("M3 3h7v7H3z"), IconSpec("M14 3h7v7h-7z"),
+        IconSpec("M14 14h7v7h-7z"), IconSpec("M3 14h7v7H3z")
+    ),
+    VI.Package to listOf(
+        IconSpec("M16.5 9.4l-9-5.19"),
+        IconSpec("M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"),
+        IconSpec("M3.27 6.96L12 12.01l8.73-5.05"), IconSpec("M12 22.08V12")
+    ),
+    VI.ExternalLink to listOf(
+        IconSpec("M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"),
+        IconSpec("M15 3h6v6"), IconSpec("M10 14L21 3")
+    ),
+    VI.Tag to listOf(
+        IconSpec("M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"),
+        IconSpec("M7 7h.01")
+    ),
+    VI.Shirt to listOf(
+        IconSpec("M20.38 3.46L16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z")
+    ),
+    VI.Mobile to listOf(
+        IconSpec("M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"),
+        IconSpec("M12 18h.01")
+    ),
+    VI.Coffee to listOf(
+        IconSpec("M18 8h1a4 4 0 0 1 0 8h-1"),
+        IconSpec("M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"),
+        IconSpec("M6 1v3"), IconSpec("M10 1v3"), IconSpec("M14 1v3")
+    ),
+    VI.Home to listOf(
+        IconSpec("M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"),
+        IconSpec("M9 22V12h6v10")
+    ),
+    VI.Heart to listOf(
+        IconSpec("M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z")
+    ),
+    VI.Book to listOf(
+        IconSpec("M4 19.5A2.5 2.5 0 0 1 6.5 17H20"),
+        IconSpec("M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z")
+    ),
+    VI.Tool to listOf(
+        IconSpec("M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z")
+    ),
+    VI.Feather to listOf(
+        IconSpec("M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z"),
+        IconSpec("M16 8L2 22"), IconSpec("M17.5 15H9")
+    ),
+    VI.Bell to listOf(
+        IconSpec("M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"),
+        IconSpec("M13.73 21a2 2 0 0 1-3.46 0")
+    ),
+    VI.BellOff to listOf(
+        IconSpec("M13.73 21a2 2 0 0 1-3.46 0"),
+        IconSpec("M18.63 13A17.89 17.89 0 0 1 18 8"),
+        IconSpec("M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"),
+        IconSpec("M18 8a6 6 0 0 0-9.33-5"),
+        IconSpec("M1 1l22 22")
+    ),
+    VI.More to listOf(
+        IconSpec("M11 5a1 1 0 1 0 2 0a1 1 0 1 0-2 0z", 1),
+        IconSpec("M11 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0z", 1),
+        IconSpec("M11 19a1 1 0 1 0 2 0a1 1 0 1 0-2 0z", 1)
+    ),
     VI.Chats to listOf(
         IconSpec("M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z", 2)
     ),
@@ -536,42 +620,52 @@ private fun VIcon(
         }
     }
 
-    // رسم برداری مستقیم روی Canvas (بدون graphicsLayer و بدون بیت‌مپ) تا در هر تراکمی تیز بماند.
-    // ضخامت خط به پیکسل واقعی گرد می‌شود تا لبه‌ها محو نشوند.
-    androidx.compose.foundation.Canvas(Modifier.size(size)) {
-        val px = this.size.minDimension
-        val unit = px / 24f
-        val rawStroke = strokeWidth * unit
-        val strokePx = (kotlin.math.round(rawStroke * 2f) / 2f).coerceAtLeast(1.5f)
-        val strokeUnits = strokePx / unit
+    // مسیر آیکون از قبل به اندازه‌ی پیکسل واقعی بزرگ می‌شود و بدون هیچ تبدیل (scale) روی Canvas
+    // کشیده می‌شود. روی اندروید ۸ و قدیمی‌تر، کشیدن مسیر با scale باعث تاری می‌شد
+    // (مسیر با اندازه‌ی کوچک رسم و بعد بزرگ می‌شد).
+    Spacer(
+        Modifier
+            .size(size)
+            .drawWithCache {
+                val px = this.size.minDimension
+                val unit = px / 24f
+                val strokePx = kotlin.math.round(strokeWidth * unit).coerceAtLeast(2f)
 
-        val drawIcon: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {
-            withTransform({ scale(unit, unit, Offset.Zero) }) {
-                paths.forEach { (spec, path) ->
-                    if (spec.mode == 1) drawPath(path, tint)
-                    if (spec.mode == 2) drawPath(path, tint.copy(alpha = 0.22f))
+                val sx = if (mirror) -unit else unit
+                val tx = if (mirror) px else 0f
 
-                    drawPath(
-                        path,
-                        tint,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(
-                            width = strokeUnits,
-                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                            join = androidx.compose.ui.graphics.StrokeJoin.Round
-                        )
+                // ماتریس ستون‌به‌ستون: مقیاس (و در صورت آینه‌ای‌بودن، جابه‌جایی)
+                val matrix = androidx.compose.ui.graphics.Matrix(
+                    floatArrayOf(
+                        sx, 0f, 0f, 0f,
+                        0f, unit, 0f, 0f,
+                        0f, 0f, 1f, 0f,
+                        tx, 0f, 0f, 1f
                     )
+                )
+
+                val scaled = paths.map { (spec, path) ->
+                    spec to androidx.compose.ui.graphics.Path().apply {
+                        addPath(path)
+                        transform(matrix)
+                    }
+                }
+
+                val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+                    width = strokePx,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                    join = androidx.compose.ui.graphics.StrokeJoin.Round
+                )
+
+                onDrawBehind {
+                    scaled.forEach { (spec, path) ->
+                        if (spec.mode == 1) drawPath(path, tint)
+                        if (spec.mode == 2) drawPath(path, tint.copy(alpha = 0.22f))
+                        drawPath(path, tint, style = stroke)
+                    }
                 }
             }
-        }
-
-        if (mirror) {
-            scale(-1f, 1f, pivot = Offset(this.size.width / 2f, this.size.height / 2f)) {
-                drawIcon()
-            }
-        } else {
-            drawIcon()
-        }
-    }
+    )
 }
 
 // ======================= ویس (ضبط و پخش) =======================
@@ -924,62 +1018,109 @@ private fun loadVideoMeta(url: String): Pair<Bitmap?, Long> {
 
 @Composable
 private fun VideoBubble(name: String, url: String) {
+    val srcW = remember(url) { attachmentQueryInt(url, "w") }
+    val srcH = remember(url) { attachmentQueryInt(url, "h") }
+    val queryDuration = remember(url) { attachmentQuery(url, "d")?.toLongOrNull() ?: 0L }
+    val thumbUrl = remember(url) { attachmentThumbUrl(url) }
+
     var thumb by remember(url) { mutableStateOf<Bitmap?>(videoThumbCache.get(url)) }
-    var duration by remember(url) { mutableStateOf(videoDurationCache[url] ?: 0L) }
+    var duration by remember(url) {
+        mutableStateOf(if (queryDuration > 0L) queryDuration else (videoDurationCache[url] ?: 0L))
+    }
     var showPlayer by remember { mutableStateOf(false) }
 
     LaunchedEffect(url) {
         if (thumb == null) {
-            val meta = withContext(Dispatchers.IO) { loadVideoMeta(url) }
-
-            meta.first?.let {
-                videoThumbCache.put(url, it)
-                thumb = it
+            // اول تامبنیل کوچک سرور (سریع)؛ اگر نبود از خود ویدیو فریم می‌گیریم
+            val fromServer = if (thumbUrl != null) {
+                withContext(Dispatchers.IO) {
+                    downloadUrlBytes(thumbUrl)?.let {
+                        BitmapFactory.decodeByteArray(it, 0, it.size)
+                    }
+                }
+            } else {
+                null
             }
 
-            if (meta.second > 0) {
-                videoDurationCache[url] = meta.second
-                duration = meta.second
+            if (fromServer != null) {
+                videoThumbCache.put(url, fromServer)
+                thumb = fromServer
+            } else {
+                val meta = withContext(Dispatchers.IO) { loadVideoMeta(url) }
+
+                meta.first?.let {
+                    videoThumbCache.put(url, it)
+                    thumb = it
+                }
+
+                if (meta.second > 0L && duration == 0L) {
+                    videoDurationCache[url] = meta.second
+                    duration = meta.second
+                }
             }
         }
     }
 
-    val ratio = thumb
-        ?.let { it.width.toFloat() / it.height.toFloat() }
-        ?.coerceIn(0.62f, 1.7f)
-        ?: (16f / 9f)
+    val ratio = when {
+        srcW > 0 && srcH > 0 -> srcW.toFloat() / srcH.toFloat()
+        thumb != null -> thumb!!.width.toFloat() / thumb!!.height.toFloat()
+        else -> 16f / 9f
+    }.coerceIn(0.62f, 1.7f)
 
     Box(
         Modifier
             .width(240.dp)
             .aspectRatio(ratio)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF0E1914))
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(Color(0xFF16261F), Color(0xFF0B1511))
+                )
+            )
             .clickable { showPlayer = true },
         contentAlignment = Alignment.Center
     ) {
         val bmp = thumb
 
         if (bmp != null) {
+            val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
+
             Image(
-                bitmap = bmp.asImageBitmap(),
+                bitmap = imageBitmap,
                 contentDescription = "ویدیو",
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
+                contentScale = ContentScale.Crop,
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
             )
+        } else {
+            VIcon(VI.Video, 44.dp, Color.White.copy(alpha = 0.18f), 1.6f)
         }
+
+        // سایه‌ی ملایم پایین برای خوانایی مدت ویدیو
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(56.dp)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
+                    )
+                )
+        )
 
         Box(
             Modifier
-                .size(54.dp)
+                .size(56.dp)
                 .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.5f)),
+                .background(Color.Black.copy(alpha = 0.48f))
+                .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             VIcon(VI.Play, 26.dp, Color.White)
         }
 
-        if (duration > 0) {
+        if (duration > 0L) {
             Box(
                 Modifier
                     .align(Alignment.BottomStart)
@@ -997,10 +1138,70 @@ private fun VideoBubble(name: String, url: String) {
     }
 }
 
+// پخش‌کننده‌ی تمام‌صفحه با کنترل‌های اختصاصی: پخش/توقف، نوار زمان، مدت و ذخیره
 @Composable
-private fun VideoViewerHost(url: String, name: String, onClose: () -> Unit) {
-    val context = LocalContext.current
+private fun VideoViewerHost(
+    url: String,
+    name: String,
+    onClose: () -> Unit,
+    allowSave: Boolean = true
+) {
     val saveToDownloads = rememberDownloadSaver()
+    val holder = remember { arrayOfNulls<android.widget.VideoView>(1) }
+
+    var prepared by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var playing by remember { mutableStateOf(false) }
+    var positionMs by remember { mutableStateOf(0) }
+    var durationMs by remember { mutableStateOf(0) }
+    var showControls by remember { mutableStateOf(true) }
+    var seeking by remember { mutableStateOf(false) }
+    var seekValue by remember { mutableStateOf(0f) }
+
+    // وضعیت پخش هر ۲۰۰ میلی‌ثانیه از VideoView خوانده می‌شود
+    LaunchedEffect(Unit) {
+        while (true) {
+            val v = holder[0]
+
+            if (v != null && prepared) {
+                playing = v.isPlaying
+                if (!seeking) positionMs = v.currentPosition
+            }
+
+            delay(200)
+        }
+    }
+
+    // هنگام پخش، کنترل‌ها بعد از چند ثانیه محو می‌شوند
+    LaunchedEffect(showControls, playing) {
+        if (showControls && playing) {
+            delay(2800)
+            showControls = false
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { holder[0]?.stopPlayback() }
+    }
+
+    val controlsAlpha by animateFloatAsState(
+        targetValue = if (showControls || !playing) 1f else 0f,
+        animationSpec = tween(200),
+        label = "videoControls"
+    )
+
+    fun togglePlay() {
+        val v = holder[0] ?: return
+
+        if (v.isPlaying) {
+            v.pause()
+            playing = false
+        } else {
+            if (durationMs > 0 && positionMs >= durationMs - 300) v.seekTo(0)
+            v.start()
+            playing = true
+        }
+    }
 
     Dialog(
         onDismissRequest = onClose,
@@ -1016,63 +1217,179 @@ private fun VideoViewerHost(url: String, name: String, onClose: () -> Unit) {
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .padding(top = 60.dp),
+                        .navigationBarsPadding(),
                     factory = { ctx ->
                         android.widget.VideoView(ctx).apply {
-                            val controller = android.widget.MediaController(ctx)
-                            controller.setAnchorView(this)
-                            setMediaController(controller)
+                            holder[0] = this
                             setVideoURI(Uri.parse(url))
-                            setOnPreparedListener { start() }
+
+                            setOnPreparedListener { mp ->
+                                durationMs = mp.duration
+                                prepared = true
+                                start()
+                                playing = true
+                            }
+
+                            setOnCompletionListener {
+                                playing = false
+                                showControls = true
+                            }
+
                             setOnErrorListener { _, _, _ ->
-                                Toast.makeText(
-                                    ctx,
-                                    localizedText("ویدیو قابل پخش نیست"),
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                failed = true
                                 true
                             }
                         }
                     }
                 )
 
-                Row(
+                // لایه‌ی لمس: نمایش/پنهان‌کردن کنترل‌ها
+                Box(
                     Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember {
+                                androidx.compose.foundation.interaction.MutableInteractionSource()
+                            },
+                            indication = null
+                        ) { showControls = !showControls }
+                )
+
+                if (failed) {
+                    VText(
+                        "ویدیو قابل پخش نیست",
+                        14,
+                        modifier = Modifier.align(Alignment.Center),
+                        color = Color.White
+                    )
+                } else if (!prepared) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(32.dp),
+                        color = Color.White,
+                        strokeWidth = 2.5.dp
+                    )
+                }
+
+                if (controlsAlpha > 0.01f) {
+                    // نوار بالا: بستن و ذخیره
+                    Row(
                         Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = .45f))
-                            .clickable { onClose() },
-                        contentAlignment = Alignment.Center
+                            .align(Alignment.TopStart)
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .graphicsLayer(alpha = controlsAlpha),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        VIcon(VI.Close, 20.dp, Color.White, 2.4f)
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = .45f))
+                                .clickable { onClose() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VIcon(VI.Close, 20.dp, Color.White, 2.4f)
+                        }
+
+                        if (allowSave) {
+                            Box(
+                                Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = .45f))
+                                    .clickable {
+                                        var fileName = name.ifBlank { "VYRO_video" }
+                                        if (!fileName.contains('.')) fileName += ".mp4"
+
+                                        saveToDownloads(fileName, mimeFromName(fileName, "video/mp4")) {
+                                            downloadUrlBytes(url)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                VIcon(VI.Download, 22.dp, Color.White, 2.2f)
+                            }
+                        } else {
+                            Spacer(Modifier.size(44.dp))
+                        }
                     }
 
-                    Box(
-                        Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = .45f))
-                            .clickable {
-                                var fileName = name.ifBlank { "VYRO_video" }
-                                if (!fileName.contains('.')) fileName += ".mp4"
+                    // دکمه‌ی بزرگ وسط
+                    if (prepared && !failed) {
+                        Box(
+                            Modifier
+                                .align(Alignment.Center)
+                                .size(72.dp)
+                                .graphicsLayer(alpha = controlsAlpha)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = .5f))
+                                .border(1.dp, Color.White.copy(alpha = .25f), CircleShape)
+                                .clickable { togglePlay() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VIcon(if (playing) VI.Pause else VI.Play, 32.dp, Color.White)
+                        }
+                    }
 
-                                saveToDownloads(fileName, mimeFromName(fileName, "video/mp4")) {
-                                    downloadUrlBytes(url)
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        VIcon(VI.Download, 22.dp, Color.White, 2.2f)
+                    // نوار پایین: نوار زمان و مدت
+                    if (prepared && !failed) {
+                        val maxValue = durationMs.coerceAtLeast(1).toFloat()
+
+                        Column(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .graphicsLayer(alpha = controlsAlpha)
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))
+                                    )
+                                )
+                                .navigationBarsPadding()
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            Slider(
+                                value = (if (seeking) seekValue else positionMs.toFloat())
+                                    .coerceIn(0f, maxValue),
+                                onValueChange = {
+                                    seeking = true
+                                    seekValue = it
+                                },
+                                onValueChangeFinished = {
+                                    holder[0]?.seekTo(seekValue.toInt())
+                                    positionMs = seekValue.toInt()
+                                    seeking = false
+                                },
+                                valueRange = 0f..maxValue,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = Accent,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                                )
+                            )
+
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                VText(
+                                    formatVoiceTime((if (seeking) seekValue.toInt() else positionMs).toLong()),
+                                    11,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    translate = false
+                                )
+                                VText(
+                                    formatVoiceTime(durationMs.toLong()),
+                                    11,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    translate = false
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1956,7 +2273,26 @@ private val extraTranslations: Map<String, String> = mapOf(
     "اجازه داده شد؛ دکمه‌ی میکروفون را نگه دارید" to "Allowed — now hold the microphone button",
     "شروع ضبط ممکن نشد" to "Could not start recording",
     "پخش ناموفق بود" to "Playback failed",
-    "ویدیو قابل پخش نیست" to "This video can’t be played"
+    "ویدیو قابل پخش نیست" to "This video can’t be played",
+    "بی‌صدا کردن اعلان" to "Mute notifications",
+    "فعال‌کردن اعلان گفتگو" to "Unmute notifications",
+    "بی‌صدا کردن اعلان این گفتگو" to "Mute this chat",
+    "۱ ساعت" to "1 hour",
+    "۸ ساعت" to "8 hours",
+    "۲ روز" to "2 days",
+    "۱ هفته" to "1 week",
+    "همیشه" to "Forever",
+    "اعلان این گفتگو بی‌صدا شد" to "Chat muted",
+    "اعلان این گفتگو فعال شد" to "Chat unmuted",
+    "اعلان پیام‌ها" to "Message notifications",
+    "اعلان پیام‌های تازه‌ی گفتگوهای شخصی و گروه‌ها. با خاموش‌کردن، هیچ اعلانی نمایش داده نمی‌شود." to "Notifications for new messages in private chats and groups. When off, no notification is shown.",
+    "اعلان در سیستم بسته است" to "Notifications are blocked in system settings",
+    "برای دیدن اعلان‌ها، اجازه‌ی اعلان را در تنظیمات گوشی روشن کن." to "Turn on the notification permission in your phone settings to see notifications.",
+    "بدون محدودیت باتری" to "No battery restrictions",
+    "برای رسیدن مطمئن اعلان‌ها وقتی برنامه بسته است، محدودیت باتری را برای VYRO بردار." to "Remove the battery restriction for VYRO so notifications arrive reliably when the app is closed.",
+    "اعلان ثابت اتصال" to "Connection notification",
+    "برای دریافت پیام‌ها یک اعلان ثابت و کم‌اهمیت نمایش داده می‌شود؛ از اینجا می‌توانی آن را پنهان کنی." to "A persistent low-priority notification is shown to receive messages; you can hide it from here.",
+    "وقتی برنامه بسته است، پیام‌های جدید حدوداً هر ۱۵ دقیقه یک‌بار (یا دیرتر، بسته به محدودیت باتری گوشی) بررسی می‌شوند." to "When the app is closed, new messages are checked about every 15 minutes (or later, depending on your phone’s battery limits)."
 )
 
 // متن‌هایی که عدد داخلشان است (مثلاً تعداد اعضا)
@@ -2067,30 +2403,40 @@ private object PresenceTracker {
 class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
+        AppState.appVisible = true
+        PushConnection.start(applicationContext)
         PresenceTracker.start()
     }
 
     override fun onStop() {
+        AppState.appVisible = false
+        PushConnection.stop()
         PresenceTracker.stop()
         super.onStop()
+    }
+
+    // لمس اعلان: گفتگوی مربوط به آن باز می‌شود
+    private fun readOpenChat(intent: Intent?) {
+        val id = intent?.getIntExtra("open_chat_id", 0) ?: 0
+        if (id > 0) {
+            OpenChatRequest.pending = id
+            intent?.removeExtra("open_chat_id")
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         extractInviteToken(intent.data)?.let { InviteLinks.pending = it }
+        readOpenChat(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         extractInviteToken(intent?.data)?.let { InviteLinks.pending = it }
+        readOpenChat(intent)
 
-        // محتوا زیر نوار وضعیت و نوار دکمه‌های گوشی نمی‌رود
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-        )
 
         setContent {
             MaterialTheme(
@@ -2164,6 +2510,29 @@ fun VYROApp() {
     LaunchedEffect(token) {
         PresenceTracker.token = token
         PresenceTracker.beat()
+    }
+
+    // اعلان پیام‌ها: مجوز اعلان (اندروید ۱۳+) و ثبت‌نام در سرویس اعلان
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        PushManager.applyState(context)
+    }
+
+    LaunchedEffect(token) {
+        if (token.isNotBlank()) {
+            if (
+                android.os.Build.VERSION.SDK_INT >= 33 &&
+                !PushPrefs.permissionAsked(context) &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                PushPrefs.setPermissionAsked(context)
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+
+            PushManager.sync(context, token)
+        }
     }
 
     var userId by remember {
@@ -2249,6 +2618,7 @@ fun VYROApp() {
         // نام مخاطبین ذخیره‌شده‌ی این حساب نباید برای حساب بعدی نمایش داده شود
         LocalContactNames.update(context, emptyMap())
         ContactsCache.clear()
+        PushManager.stopAndClear(context)
 
         token = ""
         userId = 0
@@ -2409,6 +2779,18 @@ fun VYROApp() {
                 delay(5000)
                 if (PresenceTracker.visible) refreshChats()
             }
+        }
+    }
+
+    // لمس اعلان → باز شدن همان گفتگو
+    val pendingOpenChat = OpenChatRequest.pending
+    LaunchedEffect(pendingOpenChat, token) {
+        if (pendingOpenChat != null && token.isNotBlank()) {
+            OpenChatRequest.pending = null
+            showGroupProfile = false
+            publicProfileUsername = null
+            currentPage = "گفتگوها"
+            openChatById(pendingOpenChat)
         }
     }
 
@@ -2618,7 +3000,19 @@ fun VYROApp() {
                             }
 
                             "فروشگاه" -> {
-                                StoreScreen()
+                                StoreScreen(
+                                    token = token,
+                                    userId = userId,
+                                    onChatOpen = { chatId ->
+                                        ApiClient.getChats(token) { chatsResult ->
+                                            chatsResult.onSuccess { serverChats ->
+                                                chats.clear()
+                                                chats.addAll(serverChats)
+                                                selectedChat = serverChats.firstOrNull { it.id == chatId }
+                                            }
+                                        }
+                                    }
+                                )
                             }
 
                             "تنظیمات" -> {
@@ -2837,6 +3231,7 @@ private fun HomeScreen(
                     .width(125.dp)
                     .height(48.dp),
                 contentScale = ContentScale.Fit,
+                
             )
 
             Spacer(Modifier.weight(1f))
@@ -3141,12 +3536,19 @@ private fun ChatListItem(
         Column(
             horizontalAlignment = Alignment.End
         ) {
-            VText(
-                formatTime(chat.lastMessageAt),
-                10,
-                color = if (chat.unreadCount > 0) Color(0xFF8BC7A8) else Muted,
-                bold = chat.unreadCount > 0
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (chat.isMuted) {
+                    VIcon(VI.BellOff, 12.dp, Muted, 2f)
+                    Spacer(Modifier.width(4.dp))
+                }
+
+                VText(
+                    formatTime(chat.lastMessageAt),
+                    10,
+                    color = if (chat.unreadCount > 0) Color(0xFF8BC7A8) else Muted,
+                    bold = chat.unreadCount > 0
+                )
+            }
 
             Spacer(Modifier.height(5.dp))
 
@@ -3154,7 +3556,7 @@ private fun ChatListItem(
                 Box(
                     modifier = Modifier
                         .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
-                        .background(Accent, CircleShape)
+                        .background(if (chat.isMuted) Color(0xFF3A4540) else Accent, CircleShape)
                         .padding(horizontal = 6.dp, vertical = 3.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -3397,12 +3799,177 @@ private fun NewChatScreen(
     }
 }
 
+// ======================= ابزارهای رسانه (متادیتا، تامبنیل، چرخش EXIF) =======================
+
+private class MediaMeta(
+    val width: Int,
+    val height: Int,
+    val durationMs: Long,
+    val thumb: ByteArray?
+)
+
+private fun exifRotationDegrees(bytes: ByteArray): Int {
+    return try {
+        val exif = android.media.ExifInterface(java.io.ByteArrayInputStream(bytes))
+        when (
+            exif.getAttributeInt(
+                android.media.ExifInterface.TAG_ORIENTATION,
+                android.media.ExifInterface.ORIENTATION_NORMAL
+            )
+        ) {
+            android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90
+            android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180
+            android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270
+            else -> 0
+        }
+    } catch (_: Exception) {
+        0
+    }
+}
+
+// دیکد عکس با درنظرگرفتن چرخش EXIF (عکس‌های دوربین دیگر کج نمایش داده نمی‌شوند)
+private fun decodeOriented(bytes: ByteArray, maxSide: Int): Bitmap? {
+    val bitmap = decodeSampledBitmap(bytes, maxSide) ?: return null
+    val degrees = exifRotationDegrees(bytes)
+    if (degrees == 0) return bitmap
+
+    return try {
+        val matrix = android.graphics.Matrix()
+        matrix.postRotate(degrees.toFloat())
+        Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    } catch (_: Exception) {
+        bitmap
+    }
+}
+
+private fun jpegBytes(bitmap: Bitmap, quality: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+    return out.toByteArray()
+}
+
+private fun scaleToMaxSide(bitmap: Bitmap, maxSide: Int): Bitmap {
+    val longest = maxOf(bitmap.width, bitmap.height)
+    if (longest <= maxSide) return bitmap
+
+    val ratio = maxSide.toFloat() / longest
+    return Bitmap.createScaledBitmap(
+        bitmap,
+        (bitmap.width * ratio).toInt().coerceAtLeast(1),
+        (bitmap.height * ratio).toInt().coerceAtLeast(1),
+        true
+    )
+}
+
+// ابعاد (با چرخش EXIF) و تامبنیل ۷۲۰ پیکسلی عکس؛ برای GIF تامبنیل ساخته نمی‌شود
+private fun imageMeta(bytes: ByteArray, mime: String): MediaMeta {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+
+        var w = bounds.outWidth
+        var h = bounds.outHeight
+        if (w <= 0 || h <= 0) return MediaMeta(0, 0, 0L, null)
+
+        val degrees = exifRotationDegrees(bytes)
+        if (degrees == 90 || degrees == 270) {
+            val t = w
+            w = h
+            h = t
+        }
+
+        val thumb = if (mime == "image/gif" || maxOf(w, h) <= 720) {
+            null
+        } else {
+            decodeOriented(bytes, 720)?.let { jpegBytes(scaleToMaxSide(it, 720), 80) }
+        }
+
+        MediaMeta(w, h, 0L, thumb)
+    } catch (_: Exception) {
+        MediaMeta(0, 0, 0L, null)
+    }
+}
+
+// مدت، ابعاد و یک فریم ویدیو (به‌صورت تامبنیل) از فایل انتخاب‌شده
+private fun videoMeta(context: Context, uri: Uri): MediaMeta {
+    val retriever = android.media.MediaMetadataRetriever()
+
+    return try {
+        retriever.setDataSource(context, uri)
+
+        val duration = retriever
+            .extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+            ?.toLongOrNull() ?: 0L
+
+        var w = retriever
+            .extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+            ?.toIntOrNull() ?: 0
+        var h = retriever
+            .extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            ?.toIntOrNull() ?: 0
+        val rotation = retriever
+            .extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+            ?.toIntOrNull() ?: 0
+
+        if (rotation == 90 || rotation == 270) {
+            val t = w
+            w = h
+            h = t
+        }
+
+        val frame = retriever.getFrameAtTime(
+            if (duration > 2500L) 1_000_000L else 0L,
+            android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+        )
+
+        val thumb = frame?.let { jpegBytes(scaleToMaxSide(it, 720), 80) }
+
+        MediaMeta(w, h, duration, thumb)
+    } catch (_: Exception) {
+        MediaMeta(0, 0, 0L, null)
+    } finally {
+        try { retriever.release() } catch (_: Exception) {}
+    }
+}
+
+// پارامترهای اضافه‌ی file_url: w و h (ابعاد)، d (مدت ویدیو به میلی‌ثانیه)، t=1 (تامبنیل روی سرور هست)
+private fun attachmentQuery(url: String, key: String): String? {
+    return try {
+        Uri.parse(url).getQueryParameter(key)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun attachmentQueryInt(url: String, key: String): Int {
+    return attachmentQuery(url, key)?.toIntOrNull() ?: 0
+}
+
+private fun attachmentThumbUrl(url: String): String? {
+    if (attachmentQuery(url, "t") != "1") return null
+
+    val path = url.substringBefore('?')
+    val slash = path.lastIndexOf('/')
+    val dot = path.lastIndexOf('.')
+    val base = if (dot > slash) path.substring(0, dot) else path
+
+    return base + "_thumb.jpg"
+}
+
 private class PickedFile(
     val name: String,
     val mime: String,
     val bytes: ByteArray,
-    val kind: String = ""
-)
+    val kind: String = "",
+    val uri: Uri? = null,
+    val width: Int = 0,
+    val height: Int = 0,
+    val durationMs: Long = 0L,
+    val thumb: ByteArray? = null
+) {
+    fun copyWith(name: String = this.name, kind: String = this.kind) =
+        PickedFile(name, mime, bytes, kind, uri, width, height, durationMs, thumb)
+}
 
 // خواندن فایل انتخاب‌شده از سیستم (حداکثر ۲۵ مگابایت)
 private fun readPickedFile(context: Context, uri: Uri): PickedFile? {
@@ -3493,13 +4060,25 @@ private fun resolveAttachmentUrl(fileUrl: String?): String? {
     }
 }
 
-// میزبان نمایشگر عکس: ذخیره در Downloads فقط وقتی نمایشگر باز است ساخته می‌شود
+// میزبان نمایشگر عکس: اول تصویر کوچک نشان داده می‌شود و نسخه‌ی با کیفیت کامل در پس‌زمینه بارگذاری می‌شود
 @Composable
 private fun ImageViewerHost(url: String, bitmap: Bitmap, onClose: () -> Unit) {
     val saveToDownloads = rememberDownloadSaver()
+    var full by remember(url) { mutableStateOf<Bitmap?>(null) }
+    var loadingFull by remember(url) { mutableStateOf(true) }
+
+    LaunchedEffect(url) {
+        val loaded = withContext(Dispatchers.IO) {
+            downloadUrlBytes(url)?.let { decodeOriented(it, 3072) }
+        }
+
+        full = loaded
+        loadingFull = false
+    }
 
     ImageViewerDialog(
-        bitmap = bitmap,
+        bitmap = full ?: bitmap,
+        loading = loadingFull,
         onClose = onClose,
         onDownload = {
             var name = attachmentNameFromUrl(
@@ -3515,10 +4094,11 @@ private fun ImageViewerHost(url: String, bitmap: Bitmap, onClose: () -> Unit) {
     )
 }
 
-// نمایش تمام‌صفحه‌ی عکس: دکمه‌ی دانلود بالا سمت راست، بستن بالا سمت چپ، زوم با دو انگشت و دوبار لمس
+// نمایش تمام‌صفحه‌ی عکس: زوم با دو انگشت و دوبار لمس، کشیدن به بالا/پایین برای بستن
 @Composable
 private fun ImageViewerDialog(
     bitmap: Bitmap,
+    loading: Boolean,
     onClose: () -> Unit,
     onDownload: () -> Unit
 ) {
@@ -3528,9 +4108,12 @@ private fun ImageViewerDialog(
     ) {
         // جهت چیدمان در این صفحه ثابت است تا دانلود همیشه بالا سمت راست باشد
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            val scope = rememberCoroutineScope()
             var scale by remember { mutableStateOf(1f) }
             var offset by remember { mutableStateOf(Offset.Zero) }
+            var dragY by remember { mutableStateOf(0f) }
             var boxSize by remember { mutableStateOf(IntSize.Zero) }
+            val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
 
             fun clampOffset(value: Offset, currentScale: Float): Offset {
                 val maxX = boxSize.width * (currentScale - 1f) / 2f
@@ -3541,16 +4124,21 @@ private fun ImageViewerDialog(
                 )
             }
 
+            val bgAlpha = (
+                1f - kotlin.math.abs(dragY) / (boxSize.height.coerceAtLeast(1) * 0.5f)
+            ).coerceIn(0.2f, 1f)
+
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black)
+                    .background(Color.Black.copy(alpha = bgAlpha))
                     .onSizeChanged { boxSize = it }
             ) {
                 Image(
-                    bitmap = bitmap.asImageBitmap(),
+                    bitmap = imageBitmap,
                     contentDescription = "تصویر",
                     contentScale = ContentScale.Fit,
+                    filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
@@ -3558,24 +4146,87 @@ private fun ImageViewerDialog(
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onDoubleTap = {
-                                    if (scale > 1f) {
-                                        scale = 1f
-                                        offset = Offset.Zero
-                                    } else {
-                                        scale = 2.5f
+                                    scope.launch {
+                                        val from = scale
+                                        val to = if (from > 1.05f) 1f else 2.5f
+
+                                        androidx.compose.animation.core.animate(
+                                            initialValue = from,
+                                            targetValue = to,
+                                            animationSpec = tween(220)
+                                        ) { value, _ ->
+                                            scale = value
+                                            offset = if (value <= 1f) {
+                                                Offset.Zero
+                                            } else {
+                                                clampOffset(offset, value)
+                                            }
+                                        }
+
+                                        if (to == 1f) offset = Offset.Zero
                                     }
                                 },
                                 onTap = { if (scale <= 1f) onClose() }
                             )
                         }
                         .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                val newScale = (scale * zoom).coerceIn(1f, 5f)
-                                scale = newScale
-                                offset = if (newScale <= 1f) {
-                                    Offset.Zero
-                                } else {
-                                    clampOffset(offset + pan, newScale)
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+
+                                var totalY = 0f
+                                var dismissing = false
+
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val zoom = event.calculateZoom()
+                                    val pan = event.calculatePan()
+
+                                    if (scale > 1f || zoom != 1f || event.changes.size > 1) {
+                                        // زوم و جابه‌جایی
+                                        val newScale = (scale * zoom).coerceIn(1f, 6f)
+                                        scale = newScale
+                                        offset = if (newScale <= 1f) {
+                                            Offset.Zero
+                                        } else {
+                                            clampOffset(offset + pan, newScale)
+                                        }
+                                        dragY = 0f
+
+                                        event.changes.forEach {
+                                            if (it.positionChanged()) it.consume()
+                                        }
+                                    } else {
+                                        // یک انگشت بدون زوم: کشیدن عمودی برای بستن
+                                        totalY += pan.y
+
+                                        if (!dismissing &&
+                                            kotlin.math.abs(totalY) > viewConfiguration.touchSlop * 2f
+                                        ) {
+                                            dismissing = true
+                                        }
+
+                                        if (dismissing) {
+                                            dragY += pan.y
+
+                                            event.changes.forEach {
+                                                if (it.positionChanged()) it.consume()
+                                            }
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
+
+                                if (dismissing) {
+                                    if (kotlin.math.abs(dragY) > boxSize.height * 0.16f) {
+                                        onClose()
+                                    } else {
+                                        scope.launch {
+                                            androidx.compose.animation.core.animate(
+                                                initialValue = dragY,
+                                                targetValue = 0f,
+                                                animationSpec = tween(160)
+                                            ) { value, _ -> dragY = value }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -3583,9 +4234,29 @@ private fun ImageViewerDialog(
                             scaleX = scale,
                             scaleY = scale,
                             translationX = offset.x,
-                            translationY = offset.y
+                            translationY = offset.y + dragY
                         )
                 )
+
+                if (loading) {
+                    Row(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 24.dp)
+                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        VText("در حال بارگذاری کیفیت کامل", 11, color = Color.White.copy(alpha = 0.85f))
+                    }
+                }
 
                 Row(
                     Modifier
@@ -3604,7 +4275,7 @@ private fun ImageViewerDialog(
                             .clickable { onClose() },
                         contentAlignment = Alignment.Center
                     ) {
-                        VText("✕", 18, translate = false)
+                        VIcon(VI.Close, 20.dp, Color.White, 2.4f)
                     }
 
                     Box(
@@ -3615,7 +4286,7 @@ private fun ImageViewerDialog(
                             .clickable { onDownload() },
                         contentAlignment = Alignment.Center
                     ) {
-                        DownloadGlyph(22.dp)
+                        VIcon(VI.Download, 22.dp, Color.White, 2.2f)
                     }
                 }
             }
@@ -3623,129 +4294,131 @@ private fun ImageViewerDialog(
     }
 }
 
-@Composable
-private fun DownloadGlyph(iconSize: Dp = 22.dp, color: Color = Color.White) {
-    androidx.compose.foundation.Canvas(Modifier.size(iconSize)) {
-        val w = this.size.width
-        val h = this.size.height
-        val stroke = w * 0.1f
-        val cap = androidx.compose.ui.graphics.StrokeCap.Round
-
-        drawLine(color, Offset(w * .5f, h * .10f), Offset(w * .5f, h * .64f), strokeWidth = stroke, cap = cap)
-        drawLine(color, Offset(w * .27f, h * .42f), Offset(w * .5f, h * .65f), strokeWidth = stroke, cap = cap)
-        drawLine(color, Offset(w * .73f, h * .42f), Offset(w * .5f, h * .65f), strokeWidth = stroke, cap = cap)
-        drawLine(color, Offset(w * .16f, h * .88f), Offset(w * .84f, h * .88f), strokeWidth = stroke, cap = cap)
-    }
-}
-
 // نمایش تصویر داخل پیام؛ با لمس، تمام‌صفحه باز می‌شود
 @Composable
 private fun ChatImage(url: String, fromMe: Boolean) {
-    var bitmap by remember(url) { mutableStateOf<Bitmap?>(null) }
-    var failed by remember(url) { mutableStateOf(false) }
+    val thumbUrl = remember(url) { attachmentThumbUrl(url) }
+    val shownUrl = thumbUrl ?: url
+    val srcW = remember(url) { attachmentQueryInt(url, "w") }
+    val srcH = remember(url) { attachmentQueryInt(url, "h") }
+    val knownRatio: Float? = if (srcW > 0 && srcH > 0) {
+        (srcW.toFloat() / srcH.toFloat()).coerceIn(0.6f, 1.8f)
+    } else {
+        null
+    }
+
+    var bitmap by remember(shownUrl) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(shownUrl) { mutableStateOf(false) }
     var showFull by remember { mutableStateOf(false) }
     var manualLoad by remember(url) { mutableStateOf(false) }
+    var retry by remember(shownUrl) { mutableStateOf(0) }
     val context = LocalContext.current
 
     val allowLoad = fromMe ||
         ChatPrefs.autoDownloadImages ||
         manualLoad ||
-        chatImageCache.get(url) != null
+        chatImageCache.get(shownUrl) != null
 
-    LaunchedEffect(url, allowLoad) {
+    LaunchedEffect(shownUrl, allowLoad, retry) {
         if (!allowLoad) return@LaunchedEffect
 
         bitmap = null
         failed = false
 
-        val cached = chatImageCache.get(url)
+        val cached = chatImageCache.get(shownUrl)
         if (cached != null) {
             bitmap = cached
             return@LaunchedEffect
         }
 
         val loaded = withContext(Dispatchers.IO) {
-            try {
-                val connection = URL(url).openConnection()
-                connection.connectTimeout = 15000
-                connection.readTimeout = 30000
+            val bytes = downloadUrlBytes(shownUrl)
 
-                val bytes = connection.getInputStream().use { it.readBytes() }
-
-                if (!fromMe && ChatPrefs.saveImagesToGallery) {
-                    saveImageToGallery(context, url, bytes)
-                }
-
-                val bounds = BitmapFactory.Options().apply {
-                    inJustDecodeBounds = true
-                }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-
-                var sample = 1
-                while (
-                    bounds.outWidth / sample > 1600 ||
-                    bounds.outHeight / sample > 1600
-                ) {
-                    sample *= 2
-                }
-
-                val options = BitmapFactory.Options().apply {
-                    inSampleSize = sample
-                }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-            } catch (_: Exception) {
+            if (bytes == null) {
                 null
+            } else {
+                if (!fromMe && ChatPrefs.saveImagesToGallery) {
+                    // در گالری نسخه‌ی اصلی ذخیره می‌شود، نه تامبنیل
+                    val original = if (thumbUrl != null) downloadUrlBytes(url) else bytes
+                    if (original != null) saveImageToGallery(context, url, original)
+                }
+
+                decodeOriented(bytes, 1000)
             }
         }
 
-        if (loaded != null) chatImageCache.put(url, loaded)
+        if (loaded != null) chatImageCache.put(shownUrl, loaded)
         bitmap = loaded
         failed = loaded == null
     }
 
     val current = bitmap
+    val shape = RoundedCornerShape(14.dp)
 
-    when {
-        current != null -> {
-            Image(
-                bitmap = current.asImageBitmap(),
-                contentDescription = "تصویر",
-                modifier = Modifier
-                    .widthIn(max = 240.dp)
-                    .heightIn(max = 320.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { showFull = true },
-                contentScale = ContentScale.Fit
+    if (current != null) {
+        val imageBitmap = remember(current) { current.asImageBitmap() }
+
+        Image(
+            bitmap = imageBitmap,
+            contentDescription = "تصویر",
+            modifier = (
+                if (knownRatio != null) {
+                    Modifier
+                        .width(240.dp)
+                        .aspectRatio(knownRatio)
+                } else {
+                    Modifier
+                        .widthIn(max = 240.dp)
+                        .heightIn(max = 320.dp)
+                }
             )
-        }
-
-        failed -> VText("📷 تصویر قابل نمایش نیست", 12, color = Muted)
-
-        !allowLoad -> Column(
-            Modifier
-                .size(width = 200.dp, height = 140.dp)
-                .background(Color.Black.copy(alpha = .2f), RoundedCornerShape(12.dp))
-                .clip(RoundedCornerShape(12.dp))
-                .clickable { manualLoad = true },
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            FileCircleIcon(state = 0, progress = 0f, size = 44.dp)
-            Spacer(Modifier.height(8.dp))
-            VText("دانلود عکس", 11, color = Muted)
-        }
-
-        else -> Box(
-            Modifier
-                .size(width = 200.dp, height = 140.dp)
-                .background(Color.Black.copy(alpha = .2f), RoundedCornerShape(12.dp)),
+                .clip(shape)
+                .clickable { showFull = true },
+            contentScale = if (knownRatio != null) ContentScale.Crop else ContentScale.Fit,
+            filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
+        )
+    } else {
+        Box(
+            (
+                if (knownRatio != null) {
+                    Modifier
+                        .width(240.dp)
+                        .aspectRatio(knownRatio)
+                } else {
+                    Modifier.size(width = 200.dp, height = 140.dp)
+                }
+            )
+                .clip(shape)
+                .background(Color.Black.copy(alpha = 0.22f))
+                .then(
+                    when {
+                        failed -> Modifier.clickable { retry += 1 }
+                        !allowLoad -> Modifier.clickable { manualLoad = true }
+                        else -> Modifier
+                    }
+                ),
             contentAlignment = Alignment.Center
         ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(22.dp),
-                color = Accent,
-                strokeWidth = 2.dp
-            )
+            when {
+                failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    VIcon(VI.Photo, 28.dp, Muted, 1.8f)
+                    Spacer(Modifier.height(6.dp))
+                    VText("تصویر قابل نمایش نیست", 11, color = Muted)
+                    VText("برای تلاش دوباره لمس کنید", 10, color = Muted.copy(alpha = 0.7f))
+                }
+
+                !allowLoad -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    FileCircleIcon(state = 0, progress = 0f, size = 44.dp)
+                    Spacer(Modifier.height(8.dp))
+                    VText("دانلود عکس", 11, color = Muted)
+                }
+
+                else -> CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    color = Accent,
+                    strokeWidth = 2.dp
+                )
+            }
         }
     }
 
@@ -4081,6 +4754,7 @@ private fun AttachmentPreviewDialog(
     caption: String,
     onCaptionChange: (String) -> Unit,
     sending: Boolean,
+    progress: Float = 0f,
     errorText: String,
     onCrop: (() -> Unit)?,
     onCancel: () -> Unit,
@@ -4090,8 +4764,18 @@ private fun AttachmentPreviewDialog(
     val isVideo = file.kind == "video"
 
     val bitmap = remember(file) {
-        if (isImage) decodeSampledBitmap(file.bytes, 1600) else null
+        if (isImage) decodeOriented(file.bytes, 1600) else null
     }
+    val videoThumb = remember(file) {
+        file.thumb?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+    }
+    var showPlayer by remember { mutableStateOf(false) }
+
+    val infoText = listOf(
+        if (file.width > 0 && file.height > 0) "${file.width}×${file.height}" else "",
+        if (file.durationMs > 0L) formatVoiceTime(file.durationMs) else "",
+        formatFileSize(file.bytes.size.toLong())
+    ).filter { it.isNotBlank() }.joinToString("  ·  ")
 
     Dialog(
         onDismissRequest = { if (!sending) onCancel() },
@@ -4114,8 +4798,20 @@ private fun AttachmentPreviewDialog(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .vCard(20.dp)
+                        .clickable(enabled = !sending) { onCancel() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    VIcon(VI.Close, 18.dp, Color.White, 2.4f)
+                }
+
+                Spacer(Modifier.width(12.dp))
+
                 VText(
-                    if (bitmap != null) "ارسال عکس" else if (isVideo) "ارسال ویدیو" else "ارسال فایل",
+                    if (isImage) "ارسال عکس" else if (isVideo) "ارسال ویدیو" else "ارسال فایل",
                     17,
                     Modifier.weight(1f),
                     bold = true
@@ -4135,27 +4831,65 @@ private fun AttachmentPreviewDialog(
             Box(
                 Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(SurfaceDark),
                 contentAlignment = Alignment.Center
             ) {
                 if (bitmap != null) {
+                    val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
+
                     Image(
-                        bitmap = bitmap.asImageBitmap(),
+                        bitmap = imageBitmap,
                         contentDescription = "پیش‌نمایش",
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        contentScale = ContentScale.Fit
+                            .fillMaxSize()
+                            .padding(6.dp),
+                        contentScale = ContentScale.Fit,
+                        filterQuality = androidx.compose.ui.graphics.FilterQuality.High
                     )
+                } else if (isVideo) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .clickable(enabled = !sending && file.uri != null) { showPlayer = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (videoThumb != null) {
+                            val thumbBitmap = remember(videoThumb) { videoThumb.asImageBitmap() }
+
+                            Image(
+                                bitmap = thumbBitmap,
+                                contentDescription = "پیش‌نمایش ویدیو",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Fit,
+                                filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
+                            )
+                        } else {
+                            VIcon(VI.Video, 64.dp, Color.White.copy(alpha = 0.2f), 1.5f)
+                        }
+
+                        Box(
+                            Modifier
+                                .size(68.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.5f))
+                                .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VIcon(VI.Play, 30.dp, Color.White)
+                        }
+                    }
                 } else {
                     Column(
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(20.dp)
                     ) {
                         FileCircleIcon(
                             state = 2,
                             progress = 0f,
-                            size = 96.dp,
-                            glyph = if (isVideo) VI.Video else null
+                            size = 96.dp
                         )
 
                         Spacer(Modifier.height(16.dp))
@@ -4164,8 +4898,9 @@ private fun AttachmentPreviewDialog(
                             file.name,
                             15,
                             bold = true,
-                            maxLines = 3, translate = false
-)
+                            maxLines = 3,
+                            translate = false
+                        )
 
                         Spacer(Modifier.height(4.dp))
 
@@ -4179,6 +4914,18 @@ private fun AttachmentPreviewDialog(
                         )
                     }
                 }
+
+                if ((bitmap != null || isVideo) && infoText.isNotBlank()) {
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        VText(infoText, 10, color = Color.White.copy(alpha = 0.9f), translate = false)
+                    }
+                }
             }
 
             BasicTextField(
@@ -4189,7 +4936,7 @@ private fun AttachmentPreviewDialog(
                 cursorBrush = SolidColor(Color.White),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(SurfaceLight, RoundedCornerShape(14.dp))
+                    .background(SurfaceLight, RoundedCornerShape(16.dp))
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 textStyle = TextStyle(
                     textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
@@ -4212,6 +4959,35 @@ private fun AttachmentPreviewDialog(
             )
 
             Spacer(Modifier.height(12.dp))
+
+            if (sending) {
+                val percent = (progress.coerceIn(0f, 1f) * 100).toInt()
+
+                LinearProgressIndicator(
+                    progress = { progress.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(3.dp)),
+                    color = Accent,
+                    trackColor = Color.White.copy(alpha = 0.12f)
+                )
+
+                Spacer(Modifier.height(6.dp))
+
+                VText(
+                    if (percent >= 99) {
+                        "در حال پردازش…"
+                    } else {
+                        localizedText("در حال ارسال") + "  " + percent + "%"
+                    },
+                    11,
+                    color = Muted,
+                    translate = false
+                )
+
+                Spacer(Modifier.height(10.dp))
+            }
 
             if (errorText.isNotBlank()) {
                 VText(errorText, 12, color = Color(0xFFFF8A80))
@@ -4246,11 +5022,22 @@ private fun AttachmentPreviewDialog(
                             strokeWidth = 2.dp
                         )
                     } else {
+                        VIcon(VI.Send, 18.dp, Color.White, 2.2f, mirror = activeLanguage != "fa")
+                        Spacer(Modifier.width(8.dp))
                         VText("ارسال", 14)
                     }
                 }
             }
         }
+    }
+
+    if (showPlayer && file.uri != null) {
+        VideoViewerHost(
+            url = file.uri.toString(),
+            name = file.name,
+            onClose = { showPlayer = false },
+            allowSave = false
+        )
     }
 }
 
@@ -4298,6 +5085,7 @@ private fun ChatScreen(
     var searchMode by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
+    var showMuteDialog by remember { mutableStateOf(false) }
     var showBlockDialog by remember { mutableStateOf(false) }
     var showLeaveGroupDialog by remember { mutableStateOf(false) }
     var menuBusy by remember { mutableStateOf(false) }
@@ -4305,6 +5093,16 @@ private fun ChatScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val saveToDownloads = rememberDownloadSaver()
+
+    // گفتگوی باز: اعلان‌های همین گفتگو نمایش داده نمی‌شوند و اعلان قبلی پاک می‌شود
+    DisposableEffect(chat.id) {
+        AppState.openChatId = chat.id
+        Notifier.clear(context, chat.id)
+        onDispose {
+            if (AppState.openChatId == chat.id) AppState.openChatId = 0
+        }
+    }
+
     var groupAvatarUrl by remember(chat.id) {
         mutableStateOf(chat.avatarUrl)
     }
@@ -4601,23 +5399,46 @@ private fun ChatScreen(
 
     var pendingFile by remember { mutableStateOf<PickedFile?>(null) }
     var pendingCaption by remember { mutableStateOf("") }
+    var uploadProgress by remember { mutableStateOf(0f) }
 
     fun preparePickedFile(uri: Uri, kind: String = "") {
         error = ""
 
         scope.launch {
-            val picked = withContext(Dispatchers.IO) {
-                readPickedFile(context, uri)
+            val picked = withContext<PickedFile?>(Dispatchers.IO) {
+                val raw = readPickedFile(context, uri)
+
+                if (raw == null) {
+                    null
+                } else {
+                    val isVideo = kind == "video" || raw.mime.startsWith("video/")
+
+                    val meta = when {
+                        raw.mime.startsWith("image/") -> imageMeta(raw.bytes, raw.mime)
+                        isVideo -> videoMeta(context, uri)
+                        else -> null
+                    }
+
+                    PickedFile(
+                        raw.name,
+                        raw.mime,
+                        raw.bytes,
+                        if (isVideo) "video" else kind,
+                        uri,
+                        meta?.width ?: 0,
+                        meta?.height ?: 0,
+                        meta?.durationMs ?: 0L,
+                        meta?.thumb
+                    )
+                }
             }
 
             if (picked == null) {
                 error = "خواندن فایل ناموفق بود یا حجم آن بیشتر از ۲۵ مگابایت است"
-            } else if (kind.isNotBlank()) {
-                var fixedName = picked.name
-                if (kind == "video" && !fixedName.contains('.')) fixedName += ".mp4"
-                pendingFile = PickedFile(fixedName, picked.mime, picked.bytes, kind)
             } else {
-                pendingFile = picked
+                var fixedName = picked.name
+                if (picked.kind == "video" && !fixedName.contains('.')) fixedName += ".mp4"
+                pendingFile = picked.copyWith(name = fixedName)
             }
         }
     }
@@ -4627,6 +5448,7 @@ private fun ChatScreen(
         if (sending) return
 
         sending = true
+        uploadProgress = 0f
         error = ""
 
         ApiClient.sendAttachment(
@@ -4637,9 +5459,15 @@ private fun ChatScreen(
             picked.bytes,
             pendingCaption.trim(),
             replyingTo?.id,
-            picked.kind
+            picked.kind,
+            thumb = picked.thumb,
+            width = picked.width,
+            height = picked.height,
+            durationMs = picked.durationMs,
+            onProgress = { uploadProgress = it }
         ) { result ->
             sending = false
+            uploadProgress = 0f
 
             result.onSuccess {
                 replyingTo = null
@@ -4690,10 +5518,19 @@ private fun ChatScreen(
 
                 if (cropped != null) {
                     val base = current.name.substringBeforeLast('.', current.name)
+                    val meta = withContext(Dispatchers.IO) {
+                        imageMeta(cropped.bytes, "image/jpeg")
+                    }
                     pendingFile = PickedFile(
                         "$base.jpg",
                         "image/jpeg",
-                        cropped.bytes
+                        cropped.bytes,
+                        "",
+                        null,
+                        meta.width,
+                        meta.height,
+                        0L,
+                        meta.thumb
                     )
                 }
             }
@@ -4729,6 +5566,7 @@ private fun ChatScreen(
             caption = pendingCaption,
             onCaptionChange = { pendingCaption = it.take(1000) },
             sending = sending,
+            progress = uploadProgress,
             errorText = error,
             onCrop = if (picked.mime.startsWith("image/")) {
                 { startCrop() }
@@ -5270,6 +6108,59 @@ private fun ChatScreen(
         }
     }
 
+    if (showMuteDialog) {
+        AlertDialog(
+            onDismissRequest = { showMuteDialog = false },
+            containerColor = SurfaceDark,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("بی‌صدا کردن اعلان این گفتگو", color = Color.White) },
+            text = {
+                Column {
+                    listOf(
+                        "۱ ساعت" to 3600,
+                        "۸ ساعت" to 8 * 3600,
+                        "۲ روز" to 2 * 86400,
+                        "۱ هفته" to 7 * 86400,
+                        "همیشه" to -1
+                    ).forEach { (label, seconds) ->
+                        TextButton(
+                            onClick = {
+                                showMuteDialog = false
+
+                                ApiClient.muteChat(token, chat.id, seconds) { result ->
+                                    result.onSuccess {
+                                        Toast.makeText(
+                                            context,
+                                            localizedText("اعلان این گفتگو بی‌صدا شد"),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        onRefreshChats()
+                                    }
+                                    result.onFailure {
+                                        Toast.makeText(
+                                            context,
+                                            localizedText(it.message ?: "عملیات ناموفق بود"),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(label, color = Color.White)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showMuteDialog = false }) {
+                    Text("انصراف", color = Muted)
+                }
+            }
+        )
+    }
+
     if (showClearHistoryDialog) {
         AlertDialog(
             onDismissRequest = { if (!menuBusy) showClearHistoryDialog = false },
@@ -5346,11 +6237,7 @@ private fun ChatScreen(
                     .clickable { onBack() },
                 contentAlignment = Alignment.Center
             ) {
-                VText(
-                    if (activeLanguage == "fa") "›" else "‹",
-                    24,
-                    color = Color.White
-                )
+                VIcon(VI.Back, 22.dp, Color.White, 2.4f, mirror = activeLanguage == "fa")
             }
 
             Spacer(Modifier.width(10.dp))
@@ -5424,7 +6311,7 @@ private fun ChatScreen(
 
             Box {
                 TextButton(onClick = { showChatMenu = true }) {
-                    Text("⋮", color = Color.White, fontSize = 23.sp)
+                    VIcon(VI.More, 22.dp, Color.White)
                 }
                 DropdownMenu(
                     expanded = showChatMenu,
@@ -5442,6 +6329,41 @@ private fun ChatScreen(
                             if (ChatPrefs.confirmDestructive) showClearHistoryDialog = true else doClearHistory()
                         }
                     )
+                    if (!chat.isSaved) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (chat.isMuted) "فعال‌کردن اعلان گفتگو" else "بی‌صدا کردن اعلان",
+                                    color = Color.White
+                                )
+                            },
+                            onClick = {
+                                showChatMenu = false
+
+                                if (chat.isMuted) {
+                                    ApiClient.muteChat(token, chat.id, 0) { result ->
+                                        result.onSuccess {
+                                            Toast.makeText(
+                                                context,
+                                                localizedText("اعلان این گفتگو فعال شد"),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                            onRefreshChats()
+                                        }
+                                        result.onFailure {
+                                            Toast.makeText(
+                                                context,
+                                                localizedText(it.message ?: "عملیات ناموفق بود"),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                } else {
+                                    showMuteDialog = true
+                                }
+                            }
+                        )
+                    }
                     if (chat.type != "private") {
                         DropdownMenuItem(
                             text = { Text("ترک گروه", color = ErrorColor) },
@@ -5661,7 +6583,7 @@ private fun ChatScreen(
                         .clickable { replyingTo = null },
                     contentAlignment = Alignment.Center
                 ) {
-                    VText("✕", 14, color = Muted, translate = false)
+                    VIcon(VI.Close, 16.dp, Muted, 2.4f)
                 }
             }
         }
@@ -7443,7 +8365,7 @@ private fun SettingsNavigation(
             privacyMode = true
         )
 
-        "گفتگوها" -> ChatSettingsScreen(onBack = onBack)
+        "گفتگوها" -> ChatSettingsScreen(onBack = onBack, token = token)
 
         "زبان" -> LanguageSettingsScreen(
             language = language,
@@ -7518,9 +8440,53 @@ private fun ChatSwitchRow(
 }
 
 @Composable
-private fun ChatSettingsScreen(onBack: () -> Unit) {
+private fun SettingsActionRow(
+    title: String,
+    description: String,
+    onClick: () -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp)
+            .vCard(18.dp)
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 11.dp)
+    ) {
+        VText(title, 13, bold = true)
+        Spacer(Modifier.height(3.dp))
+        VText(description, 11, color = Muted)
+    }
+}
+
+@Composable
+private fun ChatSettingsScreen(onBack: () -> Unit, token: String) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    var notificationsOn by remember { mutableStateOf(PushPrefs.notificationsEnabled(context)) }
+    var statusTick by remember { mutableStateOf(0) }
+
+    // وقتی از تنظیمات سیستم برمی‌گردی، وضعیت‌ها تازه می‌شوند
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1500)
+            statusTick++
+        }
+    }
+
+    val systemAllowed = remember(statusTick) {
+        androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    val batteryUnrestricted = remember(statusTick) {
+        try {
+            (context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+                .isIgnoringBatteryOptimizations(context.packageName)
+        } catch (_: Exception) {
+            true
+        }
+    }
 
     var storageBytes by remember { mutableStateOf(-1L) }
     var clearing by remember { mutableStateOf(false) }
@@ -7538,6 +8504,63 @@ private fun ChatSettingsScreen(onBack: () -> Unit) {
             .padding(18.dp)
     ) {
         Header("گفتگوها", onBack)
+
+        SettingsSectionTitle("اعلان‌ها")
+
+        ChatSwitchRow(
+            title = "اعلان پیام‌ها",
+            description = "اعلان پیام‌های تازه‌ی گفتگوهای شخصی و گروه‌ها. با خاموش‌کردن، هیچ اعلانی نمایش داده نمی‌شود.",
+            checked = notificationsOn,
+            onChange = {
+                notificationsOn = it
+                PushManager.setEnabled(context, token, it)
+            }
+        )
+
+        if (notificationsOn && !systemAllowed) {
+            SettingsActionRow(
+                title = "اعلان در سیستم بسته است",
+                description = "برای دیدن اعلان‌ها، اجازه‌ی اعلان را در تنظیمات گوشی روشن کن."
+            ) {
+                try {
+                    context.startActivity(
+                        Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    )
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        if (notificationsOn && !batteryUnrestricted) {
+            SettingsActionRow(
+                title = "بدون محدودیت باتری",
+                description = "برای رسیدن مطمئن اعلان‌ها وقتی برنامه بسته است، محدودیت باتری را برای VYRO بردار."
+            ) {
+                try {
+                    context.startActivity(
+                        Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                            .setData(Uri.parse("package:" + context.packageName))
+                    )
+                } catch (_: Exception) {
+                    try {
+                        context.startActivity(
+                            Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                        )
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+
+        if (notificationsOn) {
+            VText(
+                "وقتی برنامه بسته است، پیام‌های جدید حدوداً هر ۱۵ دقیقه یک‌بار (یا دیرتر، بسته به محدودیت باتری گوشی) بررسی می‌شوند.",
+                11,
+                color = Muted,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+            )
+        }
 
         SettingsSectionTitle("نمایش")
 
@@ -7890,7 +8913,7 @@ private fun LanguageSettingsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 VText(title, 14, Modifier.weight(1f), bold = language == code)
-                if (language == code) VText("✓", 18, color = Accent, bold = true)
+                if (language == code) VIcon(VI.Check, 20.dp, Accent, 2.6f)
             }
         }
     }
@@ -8571,7 +9594,7 @@ private fun SettingsRow(
             modifier = Modifier.weight(1f)
         )
 
-        VText(if (activeLanguage == "fa") "›" else "‹", 21, color = Muted)
+        VIcon(VI.Back, 18.dp, Muted, 2.4f, mirror = activeLanguage != "fa")
     }
 }
 
@@ -9373,40 +10396,1616 @@ private fun SavedMessagesAvatar(size: Int) {
     }
 }
 
+// ======================= فروشگاه VYRO =======================
+// مدیریت محصولات فقط از Vyro Business است؛ این بخش فقط برای مرور و خرید است.
+
+private val shopCategoryList: List<Triple<String, String, VI>> = listOf(
+    Triple("fashion", "پوشاک و مد", VI.Shirt),
+    Triple("digital", "موبایل و لوازم دیجیتال", VI.Mobile),
+    Triple("food", "خوراکی و رستوران", VI.Coffee),
+    Triple("home", "لوازم خانگی و دکوراسیون", VI.Home),
+    Triple("beauty", "زیبایی و سلامت", VI.Heart),
+    Triple("books", "کتاب و لوازم‌التحریر", VI.Book),
+    Triple("services", "خدمات", VI.Tool),
+    Triple("handmade", "صنایع‌دستی و هنری", VI.Feather),
+    Triple("other", "سایر", VI.Tag)
+)
+
+private val shopSortOptions = listOf(
+    "new" to "جدیدترین",
+    "price_asc" to "ارزان‌ترین",
+    "price_desc" to "گران‌ترین",
+    "popular" to "پربازدیدترین",
+    "discount" to "بیشترین تخفیف"
+)
+
+private fun shopCategoryLabel(key: String): String =
+    shopCategoryList.firstOrNull { it.first == key }?.second ?: "سایر"
+
+private fun shopCategoryIcon(key: String): VI =
+    shopCategoryList.firstOrNull { it.first == key }?.third ?: VI.Tag
+
+// برچسب ویژگی‌های محصول به تفکیک دسته‌بندی: کلید -> (عنوان، نوع، واحد)
+// نوع: t متن، n عدد، b بله/خیر
+private val shopAttrLabels: Map<String, Map<String, Triple<String, String, String>>> = mapOf(
+    "fashion" to mapOf(
+        "gender" to Triple("مناسب برای", "t", ""), "sizes" to Triple("سایزهای موجود", "t", ""),
+        "colors" to Triple("رنگ‌های موجود", "t", ""), "material" to Triple("جنس", "t", ""),
+        "brand" to Triple("برند", "t", ""), "season" to Triple("فصل", "t", ""),
+        "origin" to Triple("ساخت", "t", ""), "condition" to Triple("وضعیت", "t", "")
+    ),
+    "digital" to mapOf(
+        "brand" to Triple("برند", "t", ""), "model" to Triple("مدل", "t", ""),
+        "storage" to Triple("حافظه داخلی", "t", ""), "ram" to Triple("رم", "t", ""),
+        "colors" to Triple("رنگ‌ها", "t", ""), "condition" to Triple("وضعیت", "t", ""),
+        "warranty" to Triple("گارانتی", "t", ""), "warranty_months" to Triple("مدت گارانتی", "n", "ماه"),
+        "box" to Triple("لوازم همراه", "t", "")
+    ),
+    "food" to mapOf(
+        "food_type" to Triple("نوع", "t", ""), "weight" to Triple("وزن / حجم", "t", ""),
+        "ingredients" to Triple("مواد تشکیل‌دهنده", "t", ""), "shelf_life" to Triple("ماندگاری", "t", ""),
+        "prep_time" to Triple("زمان آماده‌سازی", "n", "دقیقه"), "delivery" to Triple("نحوه‌ی ارسال", "t", ""),
+        "fresh" to Triple("تازه و روزانه", "b", ""), "healthy_license" to Triple("مجوز بهداشت", "b", "")
+    ),
+    "home" to mapOf(
+        "brand" to Triple("برند", "t", ""), "model" to Triple("مدل", "t", ""),
+        "material" to Triple("جنس", "t", ""), "dimensions" to Triple("ابعاد", "t", ""),
+        "colors" to Triple("رنگ‌ها", "t", ""), "power" to Triple("توان مصرفی", "n", "وات"),
+        "warranty" to Triple("گارانتی", "t", ""), "origin" to Triple("کشور سازنده", "t", ""),
+        "condition" to Triple("وضعیت", "t", "")
+    ),
+    "beauty" to mapOf(
+        "brand" to Triple("برند", "t", ""), "volume" to Triple("حجم / وزن", "t", ""),
+        "skin_type" to Triple("مناسب برای", "t", ""), "expiry" to Triple("تاریخ انقضا", "t", ""),
+        "origin" to Triple("کشور سازنده", "t", ""), "authentic" to Triple("اصالت کالا", "b", ""),
+        "license" to Triple("مجوز بهداشت", "b", "")
+    ),
+    "books" to mapOf(
+        "author" to Triple("نویسنده", "t", ""), "translator" to Triple("مترجم", "t", ""),
+        "publisher" to Triple("ناشر", "t", ""), "pages" to Triple("تعداد صفحه", "n", ""),
+        "year" to Triple("سال انتشار", "n", ""), "language" to Triple("زبان", "t", ""),
+        "cover" to Triple("جلد", "t", ""), "isbn" to Triple("شابک", "t", ""),
+        "condition" to Triple("وضعیت", "t", "")
+    ),
+    "services" to mapOf(
+        "service_type" to Triple("نوع خدمت", "t", ""), "mode" to Triple("نحوه‌ی ارائه", "t", ""),
+        "duration" to Triple("مدت انجام", "t", ""), "area_served" to Triple("محدوده‌ی خدمت‌دهی", "t", ""),
+        "experience" to Triple("سابقه‌ی کار", "n", "سال"), "prepay" to Triple("پیش‌پرداخت لازم است", "b", ""),
+        "guarantee" to Triple("ضمانت کار", "t", ""), "booking" to Triple("نیاز به رزرو قبلی", "b", "")
+    ),
+    "handmade" to mapOf(
+        "material" to Triple("جنس", "t", ""), "dimensions" to Triple("ابعاد", "t", ""),
+        "production_time" to Triple("زمان ساخت", "t", ""), "customizable" to Triple("سفارشی‌سازی", "b", ""),
+        "technique" to Triple("تکنیک", "t", ""), "origin" to Triple("شهر یا منطقه‌ی ساخت", "t", ""),
+        "gift_pack" to Triple("بسته‌بندی هدیه", "b", "")
+    ),
+    "other" to mapOf(
+        "brand" to Triple("برند", "t", ""), "model" to Triple("مدل", "t", ""),
+        "colors" to Triple("رنگ‌ها", "t", ""), "condition" to Triple("وضعیت", "t", ""),
+        "warranty" to Triple("گارانتی", "t", ""), "origin" to Triple("کشور سازنده", "t", "")
+    )
+)
+
+// فهرست (برچسب، مقدار) ویژگی‌های محصول برای نمایش
+private fun shopAttributeRows(category: String, attrs: JSONObject): List<Pair<String, String>> {
+    val defs = shopAttrLabels[category] ?: shopAttrLabels["other"] ?: emptyMap()
+    val rows = ArrayList<Pair<String, String>>()
+
+    val keys = attrs.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        val def = defs[key] ?: continue
+        if (attrs.isNull(key)) continue
+
+        val value: String = when (def.second) {
+            "b" -> if (attrs.optBoolean(key, false)) "دارد" else "ندارد"
+            "n" -> {
+                val n = attrs.opt(key)?.toString() ?: ""
+                if (n.isBlank()) "" else shopFa(n) + (if (def.third.isNotBlank()) " " + def.third else "")
+            }
+            else -> {
+                val arr = attrs.optJSONArray(key)
+                if (arr != null) {
+                    (0 until arr.length()).map { arr.optString(it) }
+                        .filter { it.isNotBlank() }
+                        .joinToString("، ")
+                } else {
+                    attrs.optString(key, "")
+                }
+            }
+        }
+
+        if (value.isNotBlank()) rows.add(def.first to value)
+    }
+
+    return rows
+}
+
+private fun shopFa(text: String): String =
+    text.map { if (it in '0'..'9') '۰' + (it - '0') else it }.joinToString("")
+
+private fun shopPrice(value: Long): String =
+    shopFa(String.format(java.util.Locale.US, "%,d", value).replace(',', '٬')) + " تومان"
+
+private fun shopDiscountPercent(price: Long?, oldPrice: Long?): Int? {
+    if (price == null || oldPrice == null || oldPrice <= price || oldPrice <= 0L) return null
+    return ((oldPrice - price) * 100 / oldPrice).toInt().coerceAtLeast(1)
+}
+
+// ---------------------- سبد خرید (ذخیره‌ی محلی برای هر حساب) ----------------------
+
+private data class CartItem(
+    val productId: Int,
+    val title: String,
+    val price: Long,
+    val coverUrl: String?,
+    val channelId: Int,
+    val channelName: String,
+    val ownerId: Int,
+    val qty: Int
+)
+
+private object ShopCart {
+    val items = androidx.compose.runtime.mutableStateListOf<CartItem>()
+    private var loadedFor = -1
+
+    fun load(context: Context, userId: Int) {
+        if (loadedFor == userId) return
+        loadedFor = userId
+        items.clear()
+
+        try {
+            val raw = context.getSharedPreferences("vyro_shop", Context.MODE_PRIVATE)
+                .getString("cart_$userId", null) ?: return
+            val arr = org.json.JSONArray(raw)
+
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                items.add(
+                    CartItem(
+                        o.optInt("id"),
+                        o.optString("title"),
+                        o.optLong("price"),
+                        if (o.isNull("cover")) null else o.optString("cover"),
+                        o.optInt("cid"),
+                        o.optString("cname"),
+                        o.optInt("owner"),
+                        o.optInt("qty", 1)
+                    )
+                )
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun save(context: Context, userId: Int) {
+        val arr = org.json.JSONArray()
+        items.forEach {
+            arr.put(
+                JSONObject()
+                    .put("id", it.productId)
+                    .put("title", it.title)
+                    .put("price", it.price)
+                    .put("cover", it.coverUrl ?: JSONObject.NULL)
+                    .put("cid", it.channelId)
+                    .put("cname", it.channelName)
+                    .put("owner", it.ownerId)
+                    .put("qty", it.qty)
+            )
+        }
+        context.getSharedPreferences("vyro_shop", Context.MODE_PRIVATE)
+            .edit().putString("cart_$userId", arr.toString()).apply()
+    }
+
+    fun count(): Int = items.sumOf { it.qty }
+
+    fun qtyOf(productId: Int): Int = items.firstOrNull { it.productId == productId }?.qty ?: 0
+
+    fun add(context: Context, userId: Int, item: CartItem) {
+        val index = items.indexOfFirst { it.productId == item.productId }
+        if (index >= 0) {
+            items[index] = items[index].copy(qty = (items[index].qty + 1).coerceAtMost(99))
+        } else {
+            items.add(item.copy(qty = 1))
+        }
+        save(context, userId)
+    }
+
+    fun setQty(context: Context, userId: Int, productId: Int, qty: Int) {
+        val index = items.indexOfFirst { it.productId == productId }
+        if (index < 0) return
+
+        if (qty <= 0) items.removeAt(index) else items[index] = items[index].copy(qty = qty.coerceAtMost(99))
+        save(context, userId)
+    }
+
+    fun removeChannel(context: Context, userId: Int, channelId: Int) {
+        items.removeAll { it.channelId == channelId }
+        save(context, userId)
+    }
+}
+
+private fun cartItemOf(p: ApiClient.ShopProduct) = CartItem(
+    p.id, p.title, p.price, p.coverUrl, p.channel.id, p.channel.name, p.channel.ownerId, 1
+)
+
+private fun openBusinessChannel(context: Context, slug: String) {
+    try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("vyrobiz://channel/$slug"))
+        intent.setPackage("com.vyro.business")
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        try {
+            val link = ApiClient.absoluteUrl("biz_open.php?u=$slug") ?: return
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+        } catch (_: Exception) {
+            Toast.makeText(context, "اپ Vyro Business نصب نیست", Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+// ---------------------- تصویر محصول با کش ----------------------
+
+private val shopImageCache = object : android.util.LruCache<String, Bitmap>(24 * 1024) {
+    override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
+}
+
 @Composable
-private fun StoreScreen() {
+private fun ShopImage(
+    url: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    maxSide: Int = 640
+) {
+    var bitmap by remember(url) { mutableStateOf<Bitmap?>(if (url != null) shopImageCache.get(url) else null) }
+    var failed by remember(url) { mutableStateOf(false) }
+
+    LaunchedEffect(url) {
+        if (url == null || bitmap != null) return@LaunchedEffect
+
+        val loaded = withContext(Dispatchers.IO) {
+            downloadUrlBytes(url)?.let { decodeOriented(it, maxSide) }
+        }
+
+        if (loaded != null) {
+            shopImageCache.put(url, loaded)
+            bitmap = loaded
+        } else {
+            failed = true
+        }
+    }
+
+    Box(modifier.background(SurfaceLight), contentAlignment = Alignment.Center) {
+        val bmp = bitmap
+
+        if (bmp != null) {
+            val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
+
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = contentScale,
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
+            )
+        } else if (failed || url == null) {
+            VIcon(VI.Package, 30.dp, Muted.copy(alpha = 0.5f), 1.6f)
+        } else {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                color = Accent,
+                strokeWidth = 2.dp
+            )
+        }
+    }
+}
+
+// ---------------------- اجزای مشترک فروشگاه ----------------------
+
+@Composable
+private fun ShopChip(text: String, selected: Boolean, icon: VI?, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) AccentDeep else SurfaceDark)
+            .border(1.dp, if (selected) Accent else Hairline, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        if (icon != null) {
+            VIcon(icon, 17.dp, if (selected) Color.White else Muted, 1.9f)
+        }
+        VText(text, 12, color = if (selected) Color.White else Muted, bold = selected)
+    }
+}
+
+@Composable
+private fun ShopRoundButton(icon: VI, badge: Int = 0, mirror: Boolean = false, onClick: () -> Unit) {
+    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .vCard(20.dp)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            VIcon(icon, 20.dp, Color.White, 2f, mirror = mirror)
+        }
+
+        if (badge > 0) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .background(Accent, CircleShape)
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                VText(shopFa(badge.coerceAtMost(99).toString()), 10, bold = true, translate = false)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShopQtyStepper(qty: Int, onChange: (Int) -> Unit, compact: Boolean = false) {
+    val box = if (compact) 30.dp else 36.dp
+
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(AccentDeep)
+            .border(1.dp, Accent, RoundedCornerShape(50)),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(box).clickable { onChange(qty + 1) },
+            contentAlignment = Alignment.Center
+        ) { VIcon(VI.Plus, 16.dp, Color.White, 2.4f) }
+
+        Box(Modifier.widthIn(min = 26.dp), contentAlignment = Alignment.Center) {
+            VText(shopFa(qty.toString()), 13, bold = true, translate = false)
+        }
+
+        Box(
+            Modifier.size(box).clickable { onChange(qty - 1) },
+            contentAlignment = Alignment.Center
+        ) { VIcon(if (qty <= 1) VI.Trash else VI.Minus, 16.dp, Color.White, 2.4f) }
+    }
+}
+
+@Composable
+private fun ShopBadge(text: String, background: Color, textColor: Color = Color.White) {
+    Box(
+        Modifier
+            .background(background, RoundedCornerShape(8.dp))
+            .padding(horizontal = 7.dp, vertical = 2.dp)
+    ) {
+        VText(text, 10, color = textColor, bold = true, translate = false)
+    }
+}
+
+@Composable
+private fun ShopProductCard(
+    product: ApiClient.ShopProduct,
+    qty: Int,
+    onOpen: () -> Unit,
+    onAdd: () -> Unit,
+    onChangeQty: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val discount = shopDiscountPercent(product.price, product.oldPrice)
+    val soldOut = product.availability == "out_of_stock"
+
+    Column(
+        modifier
+            .vCard(20.dp)
+            .clickable(onClick = onOpen)
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
+            ShopImage(product.coverUrl, Modifier.fillMaxSize())
+
+            if (soldOut) {
+                Box(
+                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VText("ناموجود", 13, color = Color(0xFFFF8A80), bold = true)
+                }
+            }
+
+            Row(
+                Modifier.align(Alignment.TopStart).padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (product.isNew) ShopBadge("جدید", Accent)
+            }
+
+            if (discount != null) {
+                Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                    ShopBadge("${shopFa(discount.toString())}٪", Color(0xFFB3382C))
+                }
+            }
+        }
+
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
+            VText(
+                product.title,
+                12,
+                Modifier.heightIn(min = 34.dp),
+                bold = true,
+                maxLines = 2,
+                translate = false
+            )
+
+            Spacer(Modifier.height(5.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                VIcon(shopCategoryIcon(product.category), 13.dp, Muted, 1.8f)
+                VText(shopCategoryLabel(product.category), 10, color = Muted, maxLines = 1)
+            }
+
+            VText(product.channel.name, 10, color = Muted.copy(alpha = 0.8f), maxLines = 1, translate = false)
+
+            Spacer(Modifier.height(6.dp))
+
+            VText(shopPrice(product.price), 13, color = Color(0xFF8BC7A8), bold = true, translate = false)
+
+            if (product.oldPrice != null && discount != null) {
+                androidx.compose.material3.Text(
+                    text = shopPrice(product.oldPrice),
+                    color = Muted,
+                    fontSize = 10.sp,
+                    fontFamily = YekanFontFamily,
+                    textDecoration = TextDecoration.LineThrough
+                )
+            } else {
+                Spacer(Modifier.height(13.dp))
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            if (soldOut) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(SurfaceLight, RoundedCornerShape(12.dp))
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) { VText("ناموجود", 12, color = Muted) }
+            } else if (qty > 0) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    ShopQtyStepper(qty, onChangeQty, compact = true)
+                }
+            } else {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Accent, AccentDeep))
+                        )
+                        .clickable(onClick = onAdd)
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    VIcon(VI.Cart, 16.dp, Color.White, 2f)
+                    Spacer(Modifier.width(6.dp))
+                    VText(
+                        if (product.availability == "preorder") "پیش‌سفارش" else "افزودن به سبد",
+                        11,
+                        bold = true
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------------- صفحه‌ی اصلی فروشگاه ----------------------
+
+@Composable
+private fun ShopListScreen(
+    token: String,
+    userId: Int,
+    onOpenProduct: (Int) -> Unit,
+    onOpenCart: () -> Unit
+) {
+    val context = LocalContext.current
+
+    var query by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("") }
+    var sort by remember { mutableStateOf("new") }
+    var minPrice by remember { mutableStateOf("") }
+    var maxPrice by remember { mutableStateOf("") }
+    var onlyAvailable by remember { mutableStateOf(false) }
+
+    val products = remember { mutableStateListOf<ApiClient.ShopProduct>() }
+    var total by remember { mutableStateOf(0) }
+    var hasMore by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+
+    var showFilter by remember { mutableStateOf(false) }
+    var sortMenu by remember { mutableStateOf(false) }
+
+    val requestId = remember { intArrayOf(0) }
+    val firstLoad = remember { booleanArrayOf(true) }
+    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+
+    fun load(reset: Boolean) {
+        if (!reset && (loading || loadingMore || !hasMore)) return
+
+        requestId[0] += 1
+        val mine = requestId[0]
+
+        if (reset) {
+            loading = true
+            error = ""
+        } else {
+            loadingMore = true
+        }
+
+        val offset = if (reset) 0 else products.size
+
+        ApiClient.shopProducts(
+            token,
+            query,
+            category,
+            minPrice.toLongOrNull(),
+            maxPrice.toLongOrNull(),
+            sort,
+            onlyAvailable,
+            offset,
+            20
+        ) { result ->
+            if (mine != requestId[0]) return@shopProducts
+
+            loading = false
+            loadingMore = false
+
+            result.onSuccess { page ->
+                if (reset) products.clear()
+                products.addAll(page.products)
+                total = page.total
+                hasMore = page.hasMore
+            }
+
+            result.onFailure {
+                if (reset) products.clear()
+                error = it.message ?: "دریافت محصولات ناموفق بود"
+            }
+        }
+    }
+
+    // با هر تغییر جستجو یا فیلتر، فهرست از اول بارگذاری می‌شود (با کمی تأخیر برای تایپ)
+    LaunchedEffect(query, category, sort, minPrice, maxPrice, onlyAvailable) {
+        if (firstLoad[0]) {
+            firstLoad[0] = false
+        } else {
+            delay(320)
+        }
+        load(true)
+        try {
+            gridState.scrollToItem(0)
+        } catch (_: Exception) {
+        }
+    }
+
+    // نزدیک انتهای فهرست، صفحه‌ی بعد بارگذاری می‌شود
+    val nearEnd by remember {
+        derivedStateOf {
+            val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            last >= products.size - 4
+        }
+    }
+    LaunchedEffect(nearEnd, products.size, hasMore) {
+        if (nearEnd && hasMore && products.isNotEmpty()) load(false)
+    }
+
+    val activeFilters =
+        (if (minPrice.isNotBlank()) 1 else 0) +
+        (if (maxPrice.isNotBlank()) 1 else 0) +
+        (if (onlyAvailable) 1 else 0)
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 18.dp, end = 12.dp, top = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            VText("فروشگاه", 28, Modifier.weight(1f), bold = true)
+            ShopRoundButton(VI.Cart, badge = ShopCart.count(), onClick = onOpenCart)
+        }
+
+        // نوار جستجو
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .vCard(18.dp)
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            VIcon(VI.Search, 20.dp, Muted, 2f)
+            Spacer(Modifier.width(10.dp))
+
+            BasicTextField(
+                value = query,
+                onValueChange = { query = it.take(80) },
+                singleLine = true,
+                cursorBrush = SolidColor(Color.White),
+                modifier = Modifier.weight(1f),
+                textStyle = TextStyle(
+                    fontFamily = YekanFontFamily,
+                    textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                    color = Color.White,
+                    fontSize = 14.sp
+                ),
+                decorationBox = { inner ->
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) {
+                            VText("جستجوی محصول یا فروشگاه…", 13, color = Muted)
+                        }
+                        inner()
+                    }
+                }
+            )
+
+            if (query.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .clickable { query = "" },
+                    contentAlignment = Alignment.Center
+                ) { VIcon(VI.Close, 15.dp, Muted, 2.4f) }
+            }
+        }
+
+        // دسته‌بندی‌ها زیر نوار جستجو
+        androidx.compose.foundation.lazy.LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item {
+                ShopChip("همه", category.isEmpty(), VI.Grid) { category = "" }
+            }
+            items(shopCategoryList, key = { it.first }) { cat ->
+                ShopChip(cat.second, category == cat.first, cat.third) {
+                    category = if (category == cat.first) "" else cat.first
+                }
+            }
+        }
+
+        // مرتب‌سازی و فیلتر
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(SurfaceDark)
+                        .border(1.dp, Hairline, RoundedCornerShape(50))
+                        .clickable { sortMenu = true }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    VIcon(VI.Sort, 16.dp, Color.White, 2f)
+                    VText(shopSortOptions.firstOrNull { it.first == sort }?.second ?: "جدیدترین", 12)
+                }
+
+                DropdownMenu(
+                    expanded = sortMenu,
+                    onDismissRequest = { sortMenu = false },
+                    modifier = Modifier.vCard(16.dp)
+                ) {
+                    shopSortOptions.forEach { option ->
+                        DropdownMenuItem(
+                            text = {
+                                VText(
+                                    option.second,
+                                    14,
+                                    color = if (sort == option.first) Color(0xFF8BC7A8) else Color.White,
+                                    bold = sort == option.first
+                                )
+                            },
+                            onClick = {
+                                sort = option.first
+                                sortMenu = false
+                            }
+                        )
+                    }
+                }
+            }
+
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (activeFilters > 0) AccentDeep else SurfaceDark)
+                    .border(1.dp, if (activeFilters > 0) Accent else Hairline, RoundedCornerShape(50))
+                    .clickable { showFilter = true }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                VIcon(VI.Settings, 16.dp, Color.White, 2f)
+                VText(
+                    if (activeFilters > 0) "فیلتر (" + shopFa(activeFilters.toString()) + ")" else "فیلتر",
+                    12
+                )
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            if (!loading && error.isBlank()) {
+                VText(shopFa(total.toString()) + " محصول", 11, color = Muted, translate = false)
+            }
+        }
+
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                loading && products.isEmpty() -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Accent, strokeWidth = 2.5.dp)
+                    }
+                }
+
+                error.isNotBlank() && products.isEmpty() -> {
+                    Column(
+                        Modifier.fillMaxSize().padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        VText(error, 13, color = Color(0xFFFF8A80))
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedButton(onClick = { load(true) }) { VText("تلاش دوباره", 13) }
+                    }
+                }
+
+                products.isEmpty() -> {
+                    Column(
+                        Modifier.fillMaxSize().padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        VIcon(VI.Search, 44.dp, Muted.copy(alpha = 0.6f), 1.6f)
+                        Spacer(Modifier.height(12.dp))
+                        VText("محصولی پیدا نشد", 15, bold = true)
+                        Spacer(Modifier.height(4.dp))
+                        VText("جستجو یا فیلترها را تغییر دهید.", 12, color = Muted)
+
+                        if (activeFilters > 0 || category.isNotEmpty() || query.isNotEmpty()) {
+                            Spacer(Modifier.height(14.dp))
+                            OutlinedButton(onClick = {
+                                query = ""
+                                category = ""
+                                minPrice = ""
+                                maxPrice = ""
+                                onlyAvailable = false
+                            }) { VText("حذف جستجو و فیلترها", 12) }
+                        }
+                    }
+                }
+
+                else -> {
+                    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                        columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(2),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(products, key = { it.id }) { product ->
+                            val qty = ShopCart.items.firstOrNull { it.productId == product.id }?.qty ?: 0
+
+                            ShopProductCard(
+                                product = product,
+                                qty = qty,
+                                onOpen = { onOpenProduct(product.id) },
+                                onAdd = {
+                                    ShopCart.add(context, userId, cartItemOf(product))
+                                    Toast.makeText(context, "به سبد خرید اضافه شد", Toast.LENGTH_SHORT).show()
+                                },
+                                onChangeQty = { ShopCart.setQty(context, userId, product.id, it) }
+                            )
+                        }
+
+                        if (loadingMore) {
+                            item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) {
+                                Box(Modifier.fillMaxWidth().padding(10.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(22.dp),
+                                        color = Accent,
+                                        strokeWidth = 2.dp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showFilter) {
+        var minDraft by remember { mutableStateOf(minPrice) }
+        var maxDraft by remember { mutableStateOf(maxPrice) }
+        var availDraft by remember { mutableStateOf(onlyAvailable) }
+
+        AlertDialog(
+            onDismissRequest = { showFilter = false },
+            containerColor = SurfaceDark,
+            shape = RoundedCornerShape(24.dp),
+            title = { VText("فیلتر محصولات", 17, bold = true) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    VText("محدوده‌ی قیمت (تومان)", 12, color = Muted)
+
+                    ShopNumberField(minDraft, "از قیمت") { minDraft = it }
+                    ShopNumberField(maxDraft, "تا قیمت") { maxDraft = it }
+
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { availDraft = !availDraft }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        VText("فقط کالاهای موجود", 14, Modifier.weight(1f))
+                        Switch(
+                            checked = availDraft,
+                            onCheckedChange = { availDraft = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = Accent,
+                                checkedBorderColor = Accent,
+                                uncheckedTrackColor = Color(0xFF1B2B23),
+                                uncheckedThumbColor = Muted,
+                                uncheckedBorderColor = Hairline
+                            )
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    minPrice = minDraft
+                    maxPrice = maxDraft
+                    onlyAvailable = availDraft
+                    showFilter = false
+                }) { VText("اعمال", 14, color = Color(0xFF8BC7A8), bold = true) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    minPrice = ""
+                    maxPrice = ""
+                    onlyAvailable = false
+                    showFilter = false
+                }) { VText("حذف فیلترها", 14, color = Muted) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ShopNumberField(value: String, hint: String, onChange: (String) -> Unit) {
+    BasicTextField(
+        value = value,
+        onValueChange = { onChange(it.filter { c -> c.isDigit() }.take(12)) },
+        singleLine = true,
+        cursorBrush = SolidColor(Color.White),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .vCard(14.dp, SurfaceLight)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        textStyle = TextStyle(
+            fontFamily = YekanFontFamily,
+            textDirection = androidx.compose.ui.text.style.TextDirection.Ltr,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+            color = Color.White,
+            fontSize = 14.sp
+        ),
+        decorationBox = { inner ->
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) VText(hint, 13, color = Muted)
+                inner()
+            }
+        }
+    )
+}
+
+// ---------------------- صفحه‌ی محصول ----------------------
+
+@Composable
+private fun ShopProductScreen(
+    token: String,
+    userId: Int,
+    productId: Int,
+    onBack: () -> Unit,
+    onOpenCart: () -> Unit,
+    onChatOpen: (Int) -> Unit
+) {
+    val context = LocalContext.current
+
+    var detail by remember(productId) { mutableStateOf<ApiClient.ShopProductDetail?>(null) }
+    var error by remember(productId) { mutableStateOf("") }
+    var loading by remember(productId) { mutableStateOf(true) }
+    var role by remember(productId) { mutableStateOf<String?>(null) }
+    var memberCount by remember(productId) { mutableStateOf(0) }
+    var joinBusy by remember { mutableStateOf(false) }
+    var chatBusy by remember { mutableStateOf(false) }
+    var viewerBitmap by remember { mutableStateOf<Pair<String, Bitmap>?>(null) }
+
+    fun load() {
+        loading = true
+        error = ""
+
+        ApiClient.shopProductDetail(token, productId) { result ->
+            loading = false
+
+            result.onSuccess {
+                detail = it
+                role = it.channel.role
+                memberCount = it.channel.memberCount
+            }
+            result.onFailure { error = it.message ?: "دریافت محصول ناموفق بود" }
+        }
+    }
+
+    LaunchedEffect(productId) { load() }
+
     Column(
         Modifier
             .fillMaxSize()
-            .padding(horizontal = 18.dp)
-            .padding(top = 18.dp)
+            .background(Background)
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null
+            ) {}
     ) {
-        VText("فروشگاه", 28, bold = true)
-
-        Box(
+        Row(
             Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            ShopRoundButton(VI.Back, mirror = activeLanguage == "fa", onClick = onBack)
+            Spacer(Modifier.width(10.dp))
+            VText("جزئیات محصول", 18, Modifier.weight(1f), bold = true)
+            ShopRoundButton(VI.Cart, badge = ShopCart.count(), onClick = onOpenCart)
+        }
+
+        val d = detail
+
+        when {
+            loading -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Accent, strokeWidth = 2.5.dp)
+            }
+
+            d == null -> Column(
+                Modifier.weight(1f).fillMaxWidth().padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                VText(error.ifBlank { "محصول پیدا نشد" }, 13, color = Color(0xFFFF8A80))
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(onClick = { load() }) { VText("تلاش دوباره", 13) }
+            }
+
+            else -> {
+                val discount = shopDiscountPercent(d.price, d.oldPrice)
+                val soldOut = d.availability == "out_of_stock"
+                val isOwner = d.channel.ownerId == userId || role == "owner"
+                val isMember = role != null
+                val qty = ShopCart.items.firstOrNull { it.productId == d.id }?.qty ?: 0
+                val attrRows = remember(d) { shopAttributeRows(d.channel.category, d.attributes) }
+
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    // گالری تصاویر
+                    if (d.images.isNotEmpty()) {
+                        val pagerState = androidx.compose.foundation.pager.rememberPagerState(
+                            pageCount = { d.images.size }
+                        )
+
+                        Box(
+                            Modifier
+                                .padding(horizontal = 16.dp)
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(24.dp))
+                        ) {
+                            androidx.compose.foundation.pager.HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier.fillMaxSize()
+                            ) { page ->
+                                val url = d.images[page]
+
+                                ShopImage(
+                                    url,
+                                    Modifier
+                                        .fillMaxSize()
+                                        .clickable {
+                                            val cached = shopImageCache.get(url)
+                                            if (cached != null) viewerBitmap = url to cached
+                                        },
+                                    contentScale = ContentScale.Crop,
+                                    maxSide = 1200
+                                )
+                            }
+
+                            if (d.images.size > 1) {
+                                Row(
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 10.dp)
+                                        .background(Color.Black.copy(alpha = 0.4f), RoundedCornerShape(50))
+                                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    repeat(d.images.size) { i ->
+                                        Box(
+                                            Modifier
+                                                .size(if (i == pagerState.currentPage) 8.dp else 6.dp)
+                                                .background(
+                                                    if (i == pagerState.currentPage) Color.White else Color.White.copy(alpha = 0.45f),
+                                                    CircleShape
+                                                )
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (discount != null) {
+                                Box(Modifier.align(Alignment.TopEnd).padding(12.dp)) {
+                                    ShopBadge("${shopFa(discount.toString())}٪ تخفیف", Color(0xFFB3382C))
+                                }
+                            }
+                        }
+                    }
+
+                    Column(
+                        Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ShopChip(
+                                shopCategoryLabel(d.channel.category),
+                                true,
+                                shopCategoryIcon(d.channel.category)
+                            ) {}
+
+                            val (stateText, stateColor) = when (d.availability) {
+                                "out_of_stock" -> "ناموجود" to Color(0xFFB3382C)
+                                "preorder" -> "پیش‌سفارش" to Color(0xFFB7791F)
+                                else -> "موجود" to Color(0xFF2F8E6C)
+                            }
+                            ShopBadge(stateText, stateColor)
+                        }
+
+                        VText(d.title, 20, bold = true, translate = false)
+
+                        Column(
+                            Modifier.fillMaxWidth().vCard(20.dp).padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (d.price != null) {
+                                VText(shopPrice(d.price), 22, color = Color(0xFF8BC7A8), bold = true, translate = false)
+
+                                if (d.oldPrice != null && discount != null) {
+                                    androidx.compose.material3.Text(
+                                        text = shopPrice(d.oldPrice),
+                                        color = Muted,
+                                        fontSize = 12.sp,
+                                        fontFamily = YekanFontFamily,
+                                        textDecoration = TextDecoration.LineThrough
+                                    )
+                                }
+                            } else {
+                                VText("قیمت ثبت نشده", 16, bold = true, color = Muted)
+                            }
+
+                            if (d.sku.isNotBlank()) {
+                                VText("کد محصول: " + d.sku, 11, color = Muted, translate = false)
+                            }
+                            VText("بازدید: " + shopFa(d.views.toString()), 11, color = Muted, translate = false)
+                        }
+
+                        // فروشنده
+                        Column(
+                            Modifier.fillMaxWidth().vCard(20.dp).padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                ShopImage(
+                                    d.channel.avatarUrl,
+                                    Modifier.size(48.dp).clip(CircleShape),
+                                    maxSide = 200
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    VText(d.channel.name, 14, bold = true, maxLines = 1, translate = false)
+                                    VText(
+                                        "@" + d.channel.slug + (if (d.channel.city.isNotBlank()) "  ·  " + d.channel.city else ""),
+                                        11,
+                                        color = Muted,
+                                        maxLines = 1,
+                                        translate = false
+                                    )
+                                    VText(shopFa(memberCount.toString()) + " عضو", 11, color = Muted, translate = false)
+                                }
+                            }
+
+                            if (isOwner) {
+                                VText("این کانال متعلق به شماست.", 12, color = Muted)
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(
+                                                if (isMember) SolidColor(SurfaceLight)
+                                                else androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Accent, AccentDeep))
+                                            )
+                                            .clickable(enabled = !joinBusy) {
+                                                joinBusy = true
+                                                ApiClient.shopChannelMembership(token, d.channel.id, !isMember) { r ->
+                                                    joinBusy = false
+                                                    r.onSuccess {
+                                                        if (isMember) {
+                                                            role = null
+                                                            memberCount = (memberCount - 1).coerceAtLeast(0)
+                                                        } else {
+                                                            role = "subscriber"
+                                                            memberCount += 1
+                                                        }
+                                                    }
+                                                    r.onFailure {
+                                                        Toast.makeText(context, it.message ?: "خطا", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            }
+                                            .padding(vertical = 11.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (joinBusy) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                color = Color.White,
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            VIcon(if (isMember) VI.Check else VI.Plus, 16.dp, Color.White, 2.4f)
+                                            Spacer(Modifier.width(6.dp))
+                                            VText(if (isMember) "عضو کانال هستید" else "عضویت در کانال", 12, bold = true)
+                                        }
+                                    }
+
+                                    Row(
+                                        Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .border(1.dp, Hairline, RoundedCornerShape(14.dp))
+                                            .clickable { openBusinessChannel(context, d.channel.slug) }
+                                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        VIcon(VI.ExternalLink, 16.dp, Color.White, 2f)
+                                        VText("مشاهده کانال", 12)
+                                    }
+                                }
+
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .border(1.dp, Hairline, RoundedCornerShape(14.dp))
+                                        .clickable(enabled = !chatBusy) {
+                                            chatBusy = true
+                                            ApiClient.createPrivateChatById(token, d.channel.ownerId) { r ->
+                                                chatBusy = false
+                                                r.onSuccess { chatId -> onChatOpen(chatId) }
+                                                r.onFailure {
+                                                    Toast.makeText(context, it.message ?: "خطا", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        }
+                                        .padding(vertical = 11.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    VIcon(VI.Chats, 16.dp, Color.White, 2f)
+                                    Spacer(Modifier.width(6.dp))
+                                    VText("گفتگو با فروشنده", 12)
+                                }
+                            }
+                        }
+
+                        if (d.description.isNotBlank()) {
+                            Column(
+                                Modifier.fillMaxWidth().vCard(20.dp).padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                VText("توضیحات", 14, bold = true)
+                                VText(d.description, 13, color = Color.White.copy(alpha = 0.88f), translate = false)
+                            }
+                        }
+
+                        if (attrRows.isNotEmpty()) {
+                            Column(
+                                Modifier.fillMaxWidth().vCard(20.dp).padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                VText("مشخصات", 14, bold = true)
+                                attrRows.forEach { (label, value) ->
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                                        VText(label, 12, Modifier.weight(0.42f), color = Muted)
+                                        VText(value, 12, Modifier.weight(0.58f), translate = false)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // نوار پایین: قیمت و افزودن به سبد
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(SurfaceDark)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        VText("قیمت", 10, color = Muted)
+                        VText(
+                            if (d.price != null) shopPrice(d.price) else "—",
+                            15,
+                            color = Color(0xFF8BC7A8),
+                            bold = true,
+                            translate = false
+                        )
+                    }
+
+                    if (soldOut || d.price == null) {
+                        Box(
+                            Modifier
+                                .background(SurfaceLight, RoundedCornerShape(14.dp))
+                                .padding(horizontal = 24.dp, vertical = 12.dp)
+                        ) { VText("ناموجود", 13, color = Muted) }
+                    } else if (qty > 0) {
+                        ShopQtyStepper(qty, { ShopCart.setQty(context, userId, d.id, it) })
+                    } else {
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Accent, AccentDeep))
+                                )
+                                .clickable {
+                                    ShopCart.add(
+                                        context,
+                                        userId,
+                                        CartItem(
+                                            d.id,
+                                            d.title,
+                                            d.price,
+                                            d.images.firstOrNull(),
+                                            d.channel.id,
+                                            d.channel.name,
+                                            d.channel.ownerId,
+                                            1
+                                        )
+                                    )
+                                    Toast.makeText(context, "به سبد خرید اضافه شد", Toast.LENGTH_SHORT).show()
+                                }
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            VIcon(VI.Cart, 18.dp, Color.White, 2f)
+                            Spacer(Modifier.width(8.dp))
+                            VText(
+                                if (d.availability == "preorder") "پیش‌سفارش و افزودن به سبد" else "افزودن به سبد خرید",
+                                13,
+                                bold = true
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    viewerBitmap?.let { (url, bmp) ->
+        ImageViewerHost(url = url, bitmap = bmp, onClose = { viewerBitmap = null })
+    }
+}
+
+// ---------------------- سبد خرید ----------------------
+
+private fun shopOrderText(channelName: String, items: List<CartItem>): String {
+    val sb = StringBuilder()
+    sb.append("سفارش جدید از فروشگاه VYRO\n")
+    sb.append("فروشگاه: ").append(channelName).append("\n\n")
+
+    var total = 0L
+    items.forEachIndexed { index, item ->
+        val line = item.price * item.qty
+        total += line
+
+        sb.append(shopFa((index + 1).toString())).append(") ").append(item.title).append("\n")
+        sb.append("    ").append(shopFa(item.qty.toString())).append(" × ")
+            .append(shopPrice(item.price)).append(" = ").append(shopPrice(line)).append("\n")
+    }
+
+    sb.append("\nجمع کل: ").append(shopPrice(total))
+    return sb.toString()
+}
+
+@Composable
+private fun ShopCartScreen(
+    token: String,
+    userId: Int,
+    onBack: () -> Unit,
+    onOpenProduct: (Int) -> Unit,
+    onChatOpen: (Int) -> Unit
+) {
+    val context = LocalContext.current
+    var sendingChannel by remember { mutableStateOf(0) }
+
+    val groups = ShopCart.items.groupBy { it.channelId }
+    val grandTotal = ShopCart.items.sumOf { it.price * it.qty }
+
+    fun sendOrder(channelId: Int, items: List<CartItem>) {
+        if (sendingChannel != 0 || items.isEmpty()) return
+
+        val ownerId = items.first().ownerId
+        if (ownerId == userId) {
+            Toast.makeText(context, "نمی‌توانید از کانال خودتان خرید کنید", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        sendingChannel = channelId
+        val text = shopOrderText(items.first().channelName, items)
+
+        ApiClient.createPrivateChatById(token, ownerId) { chatResult ->
+            chatResult.onSuccess { chatId ->
+                ApiClient.sendMessage(token, chatId, text) { sendResult ->
+                    sendingChannel = 0
+
+                    sendResult.onSuccess {
+                        ShopCart.removeChannel(context, userId, channelId)
+                        Toast.makeText(context, "سفارش برای فروشنده ارسال شد", Toast.LENGTH_SHORT).show()
+                        onChatOpen(chatId)
+                    }
+                    sendResult.onFailure {
+                        Toast.makeText(context, it.message ?: "ارسال سفارش ناموفق بود", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            chatResult.onFailure {
+                sendingChannel = 0
+                Toast.makeText(context, it.message ?: "ارسال سفارش ناموفق بود", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Background)
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null
+            ) {}
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ShopRoundButton(VI.Back, mirror = activeLanguage == "fa", onClick = onBack)
+            Spacer(Modifier.width(10.dp))
+            VText("سبد خرید", 18, Modifier.weight(1f), bold = true)
+        }
+
+        if (ShopCart.items.isEmpty()) {
+            Column(
+                Modifier.weight(1f).fillMaxWidth().padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
                 Box(
                     Modifier
                         .size(96.dp)
-                        .background(
-                            androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF2F6E5A), Color(0xFF14251E))),
-                            CircleShape
-                        )
+                        .background(SurfaceDark, CircleShape)
                         .border(1.dp, Hairline, CircleShape),
                     contentAlignment = Alignment.Center
-                ) {
-                    VText("🛍️", 42, translate = false)
-                }
-                Spacer(Modifier.height(18.dp))
-                VText("به‌زودی", 18, bold = true)
-                Spacer(Modifier.height(6.dp))
-                VText("فروشگاه VYRO به‌زودی راه‌اندازی می‌شود.", 12, color = Muted)
+                ) { VIcon(VI.Cart, 40.dp, Muted, 1.6f) }
+
+                Spacer(Modifier.height(16.dp))
+                VText("سبد خرید شما خالی است", 16, bold = true)
+                Spacer(Modifier.height(4.dp))
+                VText("از فروشگاه محصول اضافه کنید.", 12, color = Muted)
+                Spacer(Modifier.height(16.dp))
+                OutlinedButton(onClick = onBack) { VText("بازگشت به فروشگاه", 13) }
             }
+        } else {
+            androidx.compose.foundation.lazy.LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                groups.forEach { (channelId, items) ->
+                    item(key = "g$channelId") {
+                        val channelTotal = items.sumOf { it.price * it.qty }
+
+                        Column(
+                            Modifier.fillMaxWidth().vCard(22.dp).padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                VIcon(VI.Store, 18.dp, Color(0xFF8BC7A8), 1.9f)
+                                Spacer(Modifier.width(8.dp))
+                                VText(items.first().channelName, 14, Modifier.weight(1f), bold = true, maxLines = 1, translate = false)
+                            }
+
+                            items.forEach { item ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    ShopImage(
+                                        item.coverUrl,
+                                        Modifier
+                                            .size(64.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { onOpenProduct(item.productId) },
+                                        maxSide = 300
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        VText(item.title, 13, bold = true, maxLines = 2, translate = false)
+                                        VText(shopPrice(item.price), 12, color = Color(0xFF8BC7A8), translate = false)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    ShopQtyStepper(item.qty, { ShopCart.setQty(context, userId, item.productId, it) }, compact = true)
+                                }
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                VText("جمع این فروشگاه", 12, Modifier.weight(1f), color = Muted)
+                                VText(shopPrice(channelTotal), 13, bold = true, translate = false)
+                            }
+
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Accent, AccentDeep))
+                                    )
+                                    .clickable(enabled = sendingChannel == 0) { sendOrder(channelId, items) }
+                                    .padding(vertical = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (sendingChannel == channelId) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = Color.White,
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    VIcon(VI.Send, 18.dp, Color.White, 2.2f, mirror = activeLanguage != "fa")
+                                    Spacer(Modifier.width(8.dp))
+                                    VText("ارسال سفارش به فروشنده", 13, bold = true)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    VText(
+                        "سفارش هر فروشگاه به‌صورت پیام در گفتگو با فروشنده ارسال می‌شود و پرداخت و ارسال کالا با هماهنگی خود فروشنده انجام می‌شود.",
+                        11,
+                        color = Muted
+                    )
+                }
+            }
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceDark)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                VText("جمع کل سبد", 13, Modifier.weight(1f), color = Muted)
+                VText(shopPrice(grandTotal), 16, color = Color(0xFF8BC7A8), bold = true, translate = false)
+            }
+        }
+    }
+}
+
+// ---------------------- میزبان فروشگاه ----------------------
+
+@Composable
+private fun StoreScreen(token: String, userId: Int, onChatOpen: (Int) -> Unit) {
+    val context = LocalContext.current
+
+    LaunchedEffect(userId) { ShopCart.load(context, userId) }
+
+    var detailId by remember { mutableStateOf<Int?>(null) }
+    var showCart by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showCart || detailId != null) {
+        if (showCart) showCart = false else detailId = null
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        // فهرست زیر لایه‌ها نگه داشته می‌شود تا جستجو و محل اسکرول از بین نرود
+        ShopListScreen(
+            token = token,
+            userId = userId,
+            onOpenProduct = { detailId = it },
+            onOpenCart = { showCart = true }
+        )
+
+        detailId?.let { id ->
+            ShopProductScreen(
+                token = token,
+                userId = userId,
+                productId = id,
+                onBack = { detailId = null },
+                onOpenCart = { showCart = true },
+                onChatOpen = { chatId ->
+                    detailId = null
+                    onChatOpen(chatId)
+                }
+            )
+        }
+
+        if (showCart) {
+            ShopCartScreen(
+                token = token,
+                userId = userId,
+                onBack = { showCart = false },
+                onOpenProduct = {
+                    showCart = false
+                    detailId = it
+                },
+                onChatOpen = { chatId ->
+                    showCart = false
+                    detailId = null
+                    onChatOpen(chatId)
+                }
+            )
         }
     }
 }
