@@ -577,6 +577,128 @@ object ApiClient {
     }
 
     // ارسال پیام متنی
+    // ======================= کانال‌های Vyro Business (عضویت فقط داخل VYRO Chat) =======================
+
+    data class ChannelItem(
+        val id: Int,
+        val ownerId: Int,
+        val slug: String,
+        val name: String,
+        val description: String,
+        val category: String,
+        val avatarUrl: String?,
+        val phone: String,
+        val city: String,
+        val address: String,
+        val memberCount: Int,
+        val productCount: Int,
+        val role: String?,
+        val lastKind: String?,
+        val lastText: String?,
+        val lastPostAt: String?
+    )
+
+    data class ChannelPost(
+        val id: Int,
+        val kind: String,
+        val content: String,
+        val productId: Int,
+        val productTitle: String,
+        val availability: String,
+        val coverUrl: String?,
+        val imagesCount: Int,
+        val createdAt: String
+    )
+
+    private fun chOpt(o: JSONObject, key: String): String =
+        if (o.isNull(key)) "" else o.optString(key, "")
+
+    private fun chUrl(rel: String): String? = when {
+        rel.isBlank() -> null
+        rel.startsWith("http://") || rel.startsWith("https://") -> rel
+        else -> BASE_URL + rel.trimStart('/')
+    }
+
+    private fun parseChannelItem(o: JSONObject) = ChannelItem(
+        id = o.optInt("id"),
+        ownerId = o.optInt("owner_id"),
+        slug = chOpt(o, "slug"),
+        name = chOpt(o, "name"),
+        description = chOpt(o, "description"),
+        category = chOpt(o, "category").ifBlank { "other" },
+        avatarUrl = chUrl(chOpt(o, "avatar_url")),
+        phone = chOpt(o, "phone"),
+        city = chOpt(o, "city"),
+        address = chOpt(o, "address"),
+        memberCount = o.optInt("member_count"),
+        productCount = o.optInt("product_count"),
+        role = chOpt(o, "role").ifBlank { null },
+        lastKind = chOpt(o, "last_kind").ifBlank { null },
+        lastText = chOpt(o, "last_text").ifBlank { null },
+        lastPostAt = chOpt(o, "last_post_at").ifBlank { null }
+    )
+
+    private fun <T> channelBg(callback: (Result<T>) -> Unit, block: () -> T) {
+        Thread {
+            val result = try {
+                Result.success(block())
+            } catch (e: Exception) {
+                Result.failure(Exception(e.message ?: "خطا در ارتباط با سرور"))
+            }
+            mainHandler.post { callback(result) }
+        }.start()
+    }
+
+    /** کانال‌هایی که کاربر عضوشان است */
+    fun myChannels(token: String, callback: (Result<List<ChannelItem>>) -> Unit) = channelBg(callback) {
+        val json = request(BASE_URL + "biz_channels.php?action=mine", "GET", token)
+        val arr = json.optJSONArray("channels") ?: JSONArray()
+        (0 until arr.length()).map { parseChannelItem(arr.getJSONObject(it)) }
+    }
+
+    /** مشخصات یک کانال؛ با شناسه یا با @لینک (slug) */
+    fun channelDetail(token: String, id: Int, slug: String?, callback: (Result<ChannelItem>) -> Unit) =
+        channelBg(callback) {
+            val q = if (id > 0) "id=$id" else "slug=" + URLEncoder.encode((slug ?: "").removePrefix("@"), "UTF-8")
+            val json = request(BASE_URL + "biz_channels.php?action=detail&$q", "GET", token)
+            parseChannelItem(json.getJSONObject("channel"))
+        }
+
+    fun channelPosts(
+        token: String,
+        channelId: Int,
+        beforeId: Int,
+        callback: (Result<Pair<List<ChannelPost>, Boolean>>) -> Unit
+    ) = channelBg(callback) {
+        val before = if (beforeId > 0) "&before_id=$beforeId" else ""
+        val json = request(BASE_URL + "biz_posts.php?channel_id=$channelId&limit=30$before", "GET", token)
+        val arr = json.optJSONArray("posts") ?: JSONArray()
+        val list = (0 until arr.length()).map {
+            val o = arr.getJSONObject(it)
+            ChannelPost(
+                id = o.optInt("id"),
+                kind = chOpt(o, "kind"),
+                content = chOpt(o, "content"),
+                productId = o.optInt("product_id"),
+                productTitle = chOpt(o, "product_title"),
+                availability = chOpt(o, "availability").ifBlank { "available" },
+                coverUrl = chUrl(chOpt(o, "cover_url")),
+                imagesCount = o.optInt("images_count"),
+                createdAt = chOpt(o, "created_at")
+            )
+        }
+        list to json.optBoolean("has_more", false)
+    }
+
+    fun channelMembership(token: String, channelId: Int, join: Boolean, callback: (Result<Boolean>) -> Unit) =
+        channelBg(callback) {
+            request(
+                BASE_URL + "biz_channels.php", "POST", token,
+                JSONObject().put("action", if (join) "join" else "leave").put("channel_id", channelId)
+            )
+            true
+        }
+
     fun sendMessage(
         token: String,
         chatId: Int,
@@ -1808,6 +1930,64 @@ object ApiClient {
 
         } finally {
             connection.disconnect()
+        }
+    }
+
+    // ======================= سفارش‌ها (v23) =======================
+    // سفارش اول روی سرور ثبت می‌شود (قیمت‌ها از دیتابیس) و بعد به‌صورت پیام برای فروشنده فرستاده می‌شود.
+
+    private fun orderCall(
+        url: String,
+        method: String,
+        token: String,
+        body: JSONObject?,
+        callback: (Result<JSONObject>) -> Unit
+    ) {
+        Thread {
+            try {
+                val json = request(url, method, token, body)
+                mainHandler.post { callback(Result.success(json)) }
+            } catch (e: Exception) {
+                mainHandler.post { callback(Result.failure(e)) }
+            }
+        }.start()
+    }
+
+    /** items: شناسه‌ی محصول ← تعداد */
+    fun createOrder(
+        token: String,
+        channelId: Int,
+        items: List<Pair<Int, Int>>,
+        note: String,
+        callback: (Result<JSONObject>) -> Unit
+    ) {
+        val arr = JSONArray()
+        items.forEach { arr.put(JSONObject().put("product_id", it.first).put("qty", it.second)) }
+        val body = JSONObject()
+            .put("action", "create")
+            .put("channel_id", channelId)
+            .put("items", arr)
+            .put("note", note.trim())
+        orderCall(BASE_URL + "biz_orders.php", "POST", token, body) { r ->
+            callback(r.mapCatching { it.getJSONObject("order") })
+        }
+    }
+
+    fun getOrder(token: String, code: String, callback: (Result<JSONObject>) -> Unit) {
+        val url = BASE_URL + "biz_orders.php?action=get&code=" + URLEncoder.encode(code, "UTF-8")
+        orderCall(url, "GET", token, null) { r -> callback(r.mapCatching { it.getJSONObject("order") }) }
+    }
+
+    /** پاسخ کامل: orders، total، has_more */
+    fun myOrders(token: String, offset: Int, callback: (Result<JSONObject>) -> Unit) {
+        val url = BASE_URL + "biz_orders.php?action=mine&limit=30&offset=" + offset
+        orderCall(url, "GET", token, null, callback)
+    }
+
+    fun setOrderStatus(token: String, code: String, status: String, callback: (Result<JSONObject>) -> Unit) {
+        val body = JSONObject().put("action", "status").put("code", code).put("status", status)
+        orderCall(BASE_URL + "biz_orders.php", "POST", token, body) { r ->
+            callback(r.mapCatching { it.getJSONObject("order") })
         }
     }
 

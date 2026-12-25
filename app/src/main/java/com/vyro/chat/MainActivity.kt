@@ -98,6 +98,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -111,13 +112,58 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 
-private val Background = Color(0xFF070A08)
-private val SurfaceDark = Color(0xFF111914)
-private val SurfaceLight = Color(0xFF19231D)
-private val Muted = Color(0xFFA6B0A9)
-private val Accent = Color(0xFF477B63)
-private val AccentDeep = Color(0xFF244B3B)
-private val Hairline = Color.White.copy(alpha = 0.075f)
+// ======================= تم روشن / تیره =======================
+/** پیش‌فرض تیره؛ تم روشن از «تنظیمات > ظاهر برنامه» روشن می‌شود و روی گوشی می‌ماند. */
+object AppTheme {
+    var light by mutableStateOf(false)
+    private var prefs: android.content.SharedPreferences? = null
+
+    fun init(context: Context) {
+        prefs = context.getSharedPreferences("vyro_theme", Context.MODE_PRIVATE)
+        light = prefs?.getBoolean("light", false) ?: false
+    }
+
+    fun set(value: Boolean) {
+        light = value
+        prefs?.edit()?.putBoolean("light", value)?.apply()
+    }
+}
+
+private fun themed(dark: Long, light: Long): Color = Color(if (AppTheme.light) light else dark)
+
+private val AccentSoft: Color get() = themed(0xFF8BC7A8, 0xFF2E7D5B)
+private val ErrorSoft: Color get() = themed(0xFFFF8A80, 0xFFD14343)
+private val ScreenTop: Color get() = themed(0xFF101A13, 0xFFE3ECE7)
+private val NavBarBg: Color get() = themed(0xFF101712, 0xFFFFFFFF)
+private val SwitchTrackOff: Color get() = themed(0xFF1B2B23, 0xFFD3DDD7)
+private val MutedBadge: Color get() = themed(0xFF3A4540, 0xFFC5CFC9)
+private val ReadTick: Color get() = themed(0xFF8FE3B8, 0xFF2E9E6B)
+private val GroupChipText: Color get() = themed(0xFF9FD3DE, 0xFF2A7C8C)
+
+/** رنگ متن و آیکون اصلی */
+private val TextMain: Color get() = themed(0xFFFFFFFF, 0xFF14201A)
+
+/** برای لایه‌ها و خط‌های نیمه‌شفاف روی سطح (در تم روشن سیاه می‌شود) */
+private val InkTint: Color get() = if (AppTheme.light) Color.Black else Color.White
+
+/** سفید واقعی برای متن و آیکونِ روی عکس/ویدیو و پس‌زمینه‌های همیشه‌تیره */
+private val PureWhite = Color(0xFFFFFFFE)
+
+/** هر جا Color.White پیش‌فرض نوشته شده، در تم روشن به رنگ متن اصلی تبدیل می‌شود */
+private fun resolveInk(c: Color): Color = if (c == Color.White) TextMain else c
+
+// کانال‌های فروشگاهی (Vyro Business) رنگ مخصوص دارند (آبی‌سبز) تا از گفتگو و گروه جدا باشند
+private val ChannelAccent: Color get() = themed(0xFF3FA7A0, 0xFF1F8A84)
+private val ChannelTint: Color get() = themed(0xFF10201F, 0xFFE3F3F1)
+private val ChannelBubble: Color get() = themed(0xFF132B2A, 0xFFEAF6F4)
+
+private val Background: Color get() = themed(0xFF070A08, 0xFFF2F5F3)
+private val SurfaceDark: Color get() = themed(0xFF111914, 0xFFFFFFFF)
+private val SurfaceLight: Color get() = themed(0xFF19231D, 0xFFE6EDE9)
+private val Muted: Color get() = themed(0xFFA6B0A9, 0xFF5B6860)
+private val Accent: Color get() = themed(0xFF477B63, 0xFF5BA383)
+private val AccentDeep: Color get() = themed(0xFF244B3B, 0xFFCFE8DA)
+private val Hairline: Color get() = if (AppTheme.light) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.075f)
 
 private val YekanFontFamily = FontFamily(
     Font(R.font.yekan_newface_light, FontWeight.Normal),
@@ -133,11 +179,11 @@ private fun Modifier.vCard(radius: androidx.compose.ui.unit.Dp = 20.dp, fill: Co
         .background(fill, shape)
         .border(1.dp, Hairline, shape)
 }
-private val OwnMessageColor = Color(0xFF244B3B)
-private val OtherMessageColor = Color(0xFF17211B)
-private val ErrorColor = Color(0xFFFF7777)
-private val OnlineGreen = Color(0xFF3DDC84)
-private val GroupTint = Color(0xFF142019)
+private val OwnMessageColor: Color get() = themed(0xFF244B3B, 0xFFD6EEE0)
+private val OtherMessageColor: Color get() = themed(0xFF17211B, 0xFFFFFFFF)
+private val ErrorColor: Color get() = themed(0xFFFF7777, 0xFFD14343)
+private val OnlineGreen: Color get() = themed(0xFF3DDC84, 0xFF1FA463)
+private val GroupTint: Color get() = themed(0xFF142019, 0xFFE8F1EC)
 private val GroupAccent = Color(0xFF527A64)
 
 private fun createSquareCropIntent(context: Context, source: Uri): Intent {
@@ -608,10 +654,11 @@ private val iconSpecs: Map<VI, List<IconSpec>> = mapOf(
 private fun VIcon(
     kind: VI,
     size: Dp = 22.dp,
-    tint: Color = Color.White,
+    tint: Color = TextMain,
     strokeWidth: Float = 2f,
     mirror: Boolean = false
 ) {
+    val ink = resolveInk(tint)
     val paths = remember(kind) {
         (iconSpecs[kind] ?: emptyList()).map { spec ->
             spec to androidx.compose.ui.graphics.vector.PathParser()
@@ -659,9 +706,9 @@ private fun VIcon(
 
                 onDrawBehind {
                     scaled.forEach { (spec, path) ->
-                        if (spec.mode == 1) drawPath(path, tint)
-                        if (spec.mode == 2) drawPath(path, tint.copy(alpha = 0.22f))
-                        drawPath(path, tint, style = stroke)
+                        if (spec.mode == 1) drawPath(path, ink)
+                        if (spec.mode == 2) drawPath(path, ink.copy(alpha = 0.22f))
+                        drawPath(path, ink, style = stroke)
                     }
                 }
             }
@@ -915,7 +962,7 @@ private fun VoiceBubble(messageId: Int, name: String, url: String, mine: Boolean
                 .clip(CircleShape)
                 .background(
                     if (mine) {
-                        androidx.compose.ui.graphics.SolidColor(Color.White.copy(alpha = 0.22f))
+                        androidx.compose.ui.graphics.SolidColor(InkTint.copy(alpha = 0.22f))
                     } else {
                         androidx.compose.ui.graphics.Brush.linearGradient(listOf(Accent, AccentDeep))
                     },
@@ -927,11 +974,11 @@ private fun VoiceBubble(messageId: Int, name: String, url: String, mine: Boolean
             if (downloading) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(22.dp),
-                    color = Color.White,
+                    color = TextMain,
                     strokeWidth = 2.dp
                 )
             } else {
-                VIcon(if (playing) VI.Pause else VI.Play, 22.dp, Color.White)
+                VIcon(if (playing) VI.Pause else VI.Play, 22.dp, TextMain)
             }
         }
 
@@ -959,7 +1006,7 @@ private fun VoiceBubble(messageId: Int, name: String, url: String, mine: Boolean
                     val played = (i + 0.5f) / n <= progress
 
                     drawRoundRect(
-                        color = if (played) Color.White else Color.White.copy(alpha = 0.38f),
+                        color = if (played) TextMain else InkTint.copy(alpha = 0.38f),
                         topLeft = Offset(i * slot + (slot - barWidth) / 2f, (this.size.height - h) / 2f),
                         size = androidx.compose.ui.geometry.Size(barWidth, h),
                         cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2f)
@@ -972,7 +1019,7 @@ private fun VoiceBubble(messageId: Int, name: String, url: String, mine: Boolean
             VText(
                 formatVoiceTime(if (active) VoicePlayer.positionMs.toLong() else totalMs),
                 11,
-                color = Color.White.copy(alpha = 0.78f),
+                color = InkTint.copy(alpha = 0.78f),
                 translate = false
             )
         }
@@ -1093,7 +1140,7 @@ private fun VideoBubble(name: String, url: String) {
                 filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
             )
         } else {
-            VIcon(VI.Video, 44.dp, Color.White.copy(alpha = 0.18f), 1.6f)
+            VIcon(VI.Video, 44.dp, PureWhite.copy(alpha = 0.18f), 1.6f)
         }
 
         // سایه‌ی ملایم پایین برای خوانایی مدت ویدیو
@@ -1114,10 +1161,10 @@ private fun VideoBubble(name: String, url: String) {
                 .size(56.dp)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.48f))
-                .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                .border(1.dp, PureWhite.copy(alpha = 0.28f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            VIcon(VI.Play, 26.dp, Color.White)
+            VIcon(VI.Play, 26.dp, PureWhite)
         }
 
         if (duration > 0L) {
@@ -1128,7 +1175,7 @@ private fun VideoBubble(name: String, url: String) {
                     .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 7.dp, vertical = 2.dp)
             ) {
-                VText(formatVoiceTime(duration), 10, translate = false)
+                VTextDark(formatVoiceTime(duration), 10, translate = false)
             }
         }
     }
@@ -1256,18 +1303,18 @@ private fun VideoViewerHost(
                 )
 
                 if (failed) {
-                    VText(
+                    VTextDark(
                         "ویدیو قابل پخش نیست",
                         14,
                         modifier = Modifier.align(Alignment.Center),
-                        color = Color.White
+                        color = PureWhite
                     )
                 } else if (!prepared) {
                     CircularProgressIndicator(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .size(32.dp),
-                        color = Color.White,
+                        color = PureWhite,
                         strokeWidth = 2.5.dp
                     )
                 }
@@ -1292,7 +1339,7 @@ private fun VideoViewerHost(
                                 .clickable { onClose() },
                             contentAlignment = Alignment.Center
                         ) {
-                            VIcon(VI.Close, 20.dp, Color.White, 2.4f)
+                            VIcon(VI.Close, 20.dp, PureWhite, 2.4f)
                         }
 
                         if (allowSave) {
@@ -1311,7 +1358,7 @@ private fun VideoViewerHost(
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                VIcon(VI.Download, 22.dp, Color.White, 2.2f)
+                                VIcon(VI.Download, 22.dp, PureWhite, 2.2f)
                             }
                         } else {
                             Spacer(Modifier.size(44.dp))
@@ -1327,11 +1374,11 @@ private fun VideoViewerHost(
                                 .graphicsLayer(alpha = controlsAlpha)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = .5f))
-                                .border(1.dp, Color.White.copy(alpha = .25f), CircleShape)
+                                .border(1.dp, PureWhite.copy(alpha = .25f), CircleShape)
                                 .clickable { togglePlay() },
                             contentAlignment = Alignment.Center
                         ) {
-                            VIcon(if (playing) VI.Pause else VI.Play, 32.dp, Color.White)
+                            VIcon(if (playing) VI.Pause else VI.Play, 32.dp, PureWhite)
                         }
                     }
 
@@ -1366,9 +1413,9 @@ private fun VideoViewerHost(
                                 },
                                 valueRange = 0f..maxValue,
                                 colors = SliderDefaults.colors(
-                                    thumbColor = Color.White,
-                                    activeTrackColor = Accent,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                                    thumbColor = PureWhite,
+                                    activeTrackColor = Color(0xFF477B63),
+                                    inactiveTrackColor = PureWhite.copy(alpha = 0.25f)
                                 )
                             )
 
@@ -1376,16 +1423,16 @@ private fun VideoViewerHost(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                VText(
+                                VTextDark(
                                     formatVoiceTime((if (seeking) seekValue.toInt() else positionMs).toLong()),
                                     11,
-                                    color = Color.White.copy(alpha = 0.85f),
+                                    color = PureWhite.copy(alpha = 0.85f),
                                     translate = false
                                 )
-                                VText(
+                                VTextDark(
                                     formatVoiceTime(durationMs.toLong()),
                                     11,
-                                    color = Color.White.copy(alpha = 0.85f),
+                                    color = PureWhite.copy(alpha = 0.85f),
                                     translate = false
                                 )
                             }
@@ -1426,7 +1473,7 @@ private fun VoiceMicButton(
                         listOf(Color(0xFFEF5B5B), Color(0xFFC93A3A))
                     )
                 } else {
-                    androidx.compose.ui.graphics.Brush.linearGradient(listOf(Accent, AccentDeep))
+                    androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF477B63), Color(0xFF244B3B)))
                 },
                 CircleShape
             )
@@ -1467,7 +1514,7 @@ private fun VoiceMicButton(
             },
         contentAlignment = Alignment.Center
     ) {
-        VIcon(VI.Mic, 24.dp, Color.White, 2f)
+        VIcon(VI.Mic, 24.dp, PureWhite, 2f)
     }
 }
 
@@ -2429,24 +2476,42 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         extractInviteToken(intent.data)?.let { InviteLinks.pending = it }
         readOpenChat(intent)
+        readDmLink(intent)
+    }
+
+    // پیام به مشتری از Vyro Business: vyro://dm/USER_ID
+    private fun readDmLink(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme == "vyro" && uri.host == "dm") {
+            uri.pathSegments.firstOrNull()?.toIntOrNull()?.takeIf { it > 0 }?.let { DmRequest.pending = it }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppTheme.init(applicationContext)
 
         extractInviteToken(intent?.data)?.let { InviteLinks.pending = it }
         readOpenChat(intent)
+        readDmLink(intent)
 
 
         setContent {
             MaterialTheme(
-                colorScheme = darkColorScheme(
+                colorScheme = if (AppTheme.light) androidx.compose.material3.lightColorScheme(
                     background = Background,
                     surface = SurfaceDark,
                     primary = Accent,
-                    onPrimary = Color.White,
-                    onBackground = Color.White,
-                    onSurface = Color.White
+                    onPrimary = TextMain,
+                    onBackground = TextMain,
+                    onSurface = TextMain
+                ) else darkColorScheme(
+                    background = Background,
+                    surface = SurfaceDark,
+                    primary = Accent,
+                    onPrimary = TextMain,
+                    onBackground = TextMain,
+                    onSurface = TextMain
                 ),
                 typography = androidx.compose.material3.Typography().let { t ->
                     t.copy(
@@ -2468,6 +2533,16 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             ) {
+                // رنگ نوار وضعیت و نوار دکمه‌ها با تم عوض می‌شود
+                val themeView = androidx.compose.ui.platform.LocalView.current
+                androidx.compose.runtime.SideEffect {
+                    val w = this@MainActivity.window
+                    w.statusBarColor = ScreenTop.toArgb()
+                    w.navigationBarColor = Background.toArgb()
+                    val ctl = androidx.core.view.WindowCompat.getInsetsController(w, themeView)
+                    ctl.isAppearanceLightStatusBars = AppTheme.light
+                    ctl.isAppearanceLightNavigationBars = AppTheme.light
+                }
                 VYROApp()
             }
         }
@@ -2676,18 +2751,47 @@ fun VYROApp() {
         }
     }
 
+    // کانال‌های فروشگاهی: عضویت و مشاهده فقط داخل VYRO Chat است
+    var openChannel by remember { mutableStateOf<ChannelRef?>(null) }
+    var joinedChannels by remember { mutableStateOf<List<ApiClient.ChannelItem>>(emptyList()) }
+
+    fun refreshChannels() {
+        if (token.isNotBlank()) {
+            ApiClient.myChannels(token) { r -> r.onSuccess { joinedChannels = it } }
+        }
+    }
+
+    LaunchedEffect(token) {
+        if (token.isNotBlank()) {
+            while (true) {
+                refreshChannels()
+                delay(8000)
+            }
+        }
+    }
+
+    LaunchedEffect(openChannel) {
+        if (openChannel == null) refreshChannels()
+    }
+
+    // @لینک هم برای کاربر کار می‌کند هم برای کانال؛ تداخلی ندارند (سرور جلویش را می‌گیرد)
     fun openProfileByUsername(name: String) {
         ApiClient.getPublicProfileByUsername(token, name) { result ->
             result.onSuccess { profile ->
                 publicProfileUsername = profile.id.toString()
             }
 
-            result.onFailure {
-                Toast.makeText(
-                    context,
-                    localizedText(it.message ?: "کاربری پیدا نشد"),
-                    Toast.LENGTH_SHORT
-                ).show()
+            result.onFailure { userError ->
+                ApiClient.channelDetail(token, 0, name.trim().removePrefix("@").lowercase()) { channelResult ->
+                    channelResult.onSuccess { openChannel = ChannelRef(it.id, it.slug) }
+                    channelResult.onFailure {
+                        Toast.makeText(
+                            context,
+                            localizedText(userError.message ?: "کاربر یا کانالی با این نام پیدا نشد"),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
             }
         }
     }
@@ -2782,6 +2886,26 @@ fun VYROApp() {
         }
     }
 
+    // پیام به مشتری/فروشنده → ساخت یا باز کردن گفتگوی خصوصی
+    val pendingDm = DmRequest.pending
+    LaunchedEffect(pendingDm, token) {
+        if (pendingDm != null && token.isNotBlank()) {
+            DmRequest.pending = null
+            if (pendingDm != userId) {
+                ApiClient.createPrivateChatById(token, pendingDm) { r ->
+                    r.onSuccess { chatId ->
+                        openChannel = null
+                        ShopNav.productId = null
+                        showGroupProfile = false
+                        publicProfileUsername = null
+                        openChatById(chatId)
+                    }
+                    r.onFailure { Toast.makeText(context, it.message ?: "باز کردن گفتگو ناموفق بود", Toast.LENGTH_SHORT).show() }
+                }
+            }
+        }
+    }
+
     // لمس اعلان → باز شدن همان گفتگو
     val pendingOpenChat = OpenChatRequest.pending
     LaunchedEffect(pendingOpenChat, token) {
@@ -2802,7 +2926,7 @@ fun VYROApp() {
             .fillMaxSize()
             .background(
                 androidx.compose.ui.graphics.Brush.verticalGradient(
-                    listOf(Color(0xFF101A13), Background)
+                    listOf(ScreenTop, Background)
                 )
             )
             .statusBarsPadding()
@@ -3003,6 +3127,7 @@ fun VYROApp() {
                                 StoreScreen(
                                     token = token,
                                     userId = userId,
+                                    onOpenChannel = { slug -> openChannel = ChannelRef(0, slug) },
                                     onChatOpen = { chatId ->
                                         ApiClient.getChats(token) { chatsResult ->
                                             chatsResult.onSuccess { serverChats ->
@@ -3056,6 +3181,8 @@ fun VYROApp() {
 
                             else -> {
                                 HomeScreen(
+                                    channels = joinedChannels,
+                                    onOpenChannel = { openChannel = ChannelRef(it.id, it.slug) },
                                     chats = chats,
                                     loading = loadingChats,
                                     error = chatError,
@@ -3094,6 +3221,42 @@ fun VYROApp() {
                 }
             }
         }
+
+        // کانال و صفحه‌ی محصول روی همه‌چیز باز می‌شوند (و گفتگوی زیرشان سر جایش می‌ماند)
+        if (token.isNotBlank()) {
+            val channelToOpen = openChannel
+            if (channelToOpen != null) {
+                ChannelViewScreen(
+                    token = token,
+                    userId = userId,
+                    ref = channelToOpen,
+                    onClose = { openChannel = null },
+                    onChatOpen = { chatId ->
+                        openChannel = null
+                        openChatById(chatId)
+                    }
+                )
+            }
+
+            val sharedProduct = ShopNav.productId
+            if (sharedProduct != null) {
+                ProductOverlayHost(
+                    token = token,
+                    userId = userId,
+                    productId = sharedProduct,
+                    onClose = { ShopNav.productId = null },
+                    onChatOpen = { chatId ->
+                        ShopNav.productId = null
+                        openChannel = null
+                        openChatById(chatId)
+                    },
+                    onOpenChannel = { slug ->
+                        ShopNav.productId = null
+                        openChannel = ChannelRef(0, slug)
+                    }
+                )
+            }
+        }
     }
 
     val pendingInvite = InviteLinks.pending
@@ -3116,6 +3279,8 @@ fun VYROApp() {
 
 @Composable
 private fun HomeScreen(
+    channels: List<ApiClient.ChannelItem> = emptyList(),
+    onOpenChannel: (ApiClient.ChannelItem) -> Unit = {},
     chats: List<ApiClient.ChatInfo>,
     loading: Boolean,
     error: String,
@@ -3157,7 +3322,7 @@ private fun HomeScreen(
                     modifier = Modifier.vCard(16.dp)
                 ) {
                     DropdownMenuItem(
-                        text = { Text("گروه جدید", color = Color.White) },
+                        text = { Text("گروه جدید", color = TextMain) },
                         onClick = {
                             plusMenuOpen = false
                             onNewGroup()
@@ -3165,7 +3330,7 @@ private fun HomeScreen(
                     )
 
                     DropdownMenuItem(
-                        text = { Text("گفتگوی جدید", color = Color.White) },
+                        text = { Text("گفتگوی جدید", color = TextMain) },
                         onClick = {
                             plusMenuOpen = false
                             onNew()
@@ -3187,7 +3352,7 @@ private fun HomeScreen(
                     onDismissRequest = { actionChat = null },
                     containerColor = SurfaceDark,
             shape = RoundedCornerShape(24.dp),
-                    title = { Text(actionTitle, color = Color.White) },
+                    title = { Text(actionTitle, color = TextMain) },
                     text = {
                         Text(
                             if (isGroupChat) {
@@ -3231,6 +3396,11 @@ private fun HomeScreen(
                     .width(125.dp)
                     .height(48.dp),
                 contentScale = ContentScale.Fit,
+                colorFilter = if (AppTheme.light) {
+                    androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+                        androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(0.22f, 0.4f, 0.3f, 1f) }
+                    )
+                } else null,
                 
             )
 
@@ -3297,7 +3467,7 @@ private fun HomeScreen(
                 }
             }
 
-            chats.isEmpty() -> {
+            chats.isEmpty() && channels.isEmpty() -> {
                 Box(
                     Modifier
                         .weight(1f)
@@ -3341,6 +3511,10 @@ private fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 14.dp)
                 ) {
+                    items(channels, key = { "channel_" + it.id }) { channel ->
+                        ChannelListItem(channel, onClick = { onOpenChannel(channel) })
+                    }
+
                     items(
                         chats,
                         key = { it.id }
@@ -3388,6 +3562,9 @@ private fun ChatListItem(
                 chat.lastSenderName.orEmpty(),
                 myUserId
             )
+
+        chat.lastMessage.orEmpty().startsWith(ORDER_MARKER) ->
+            localizedText("🛒 سفارش جدید")
 
         chat.lastMessageType == "image" ->
             localizedText("📷 تصویر")
@@ -3513,7 +3690,7 @@ private fun ChatListItem(
                         VText(
                             "گروه",
                             9,
-                            color = Color(0xFF9FD3DE),
+                            color = GroupChipText,
                             bold = true,
                             maxLines = 1
                         )
@@ -3526,7 +3703,7 @@ private fun ChatListItem(
             VText(
                 preview,
                 12,
-                color = if (chat.unreadCount > 0) Color.White.copy(alpha = 0.85f) else Muted,
+                color = if (chat.unreadCount > 0) InkTint.copy(alpha = 0.85f) else Muted,
                 maxLines = 1, translate = false
 )
         }
@@ -3545,7 +3722,7 @@ private fun ChatListItem(
                 VText(
                     formatTime(chat.lastMessageAt),
                     10,
-                    color = if (chat.unreadCount > 0) Color(0xFF8BC7A8) else Muted,
+                    color = if (chat.unreadCount > 0) AccentSoft else Muted,
                     bold = chat.unreadCount > 0
                 )
             }
@@ -3556,14 +3733,14 @@ private fun ChatListItem(
                 Box(
                     modifier = Modifier
                         .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
-                        .background(if (chat.isMuted) Color(0xFF3A4540) else Accent, CircleShape)
+                        .background(if (chat.isMuted) MutedBadge else Accent, CircleShape)
                         .padding(horizontal = 6.dp, vertical = 3.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     VText(
                         if (chat.unreadCount > 99) "99+" else chat.unreadCount.toString(),
                         10,
-                        color = Color.White,
+                        color = TextMain,
                         bold = true
                     )
                 }
@@ -3581,7 +3758,7 @@ private fun BottomNavigation(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 9.dp)
-            .vCard(30.dp, Color(0xFF101712))
+            .vCard(30.dp, NavBarBg)
             .padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -3611,7 +3788,7 @@ private fun BottomNavigation(
                             else -> VI.Settings
                         },
                         21.dp,
-                        if (currentPage == page) Color.White else Muted,
+                        if (currentPage == page) TextMain else Muted,
                         2f
                     )
                     Spacer(Modifier.height(3.dp))
@@ -3619,7 +3796,7 @@ private fun BottomNavigation(
                         page,
                         11,
                         bold = currentPage == page,
-                        color = if (currentPage == page) Color.White else Muted
+                        color = if (currentPage == page) TextMain else Muted
                     )
                 }
             }
@@ -4250,11 +4427,11 @@ private fun ImageViewerDialog(
                     ) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(14.dp),
-                            color = Color.White,
+                            color = PureWhite,
                             strokeWidth = 2.dp
                         )
                         Spacer(Modifier.width(8.dp))
-                        VText("در حال بارگذاری کیفیت کامل", 11, color = Color.White.copy(alpha = 0.85f))
+                        VTextDark("در حال بارگذاری کیفیت کامل", 11, color = PureWhite.copy(alpha = 0.85f))
                     }
                 }
 
@@ -4275,7 +4452,7 @@ private fun ImageViewerDialog(
                             .clickable { onClose() },
                         contentAlignment = Alignment.Center
                     ) {
-                        VIcon(VI.Close, 20.dp, Color.White, 2.4f)
+                        VIcon(VI.Close, 20.dp, PureWhite, 2.4f)
                     }
 
                     Box(
@@ -4286,7 +4463,7 @@ private fun ImageViewerDialog(
                             .clickable { onDownload() },
                         contentAlignment = Alignment.Center
                     ) {
-                        VIcon(VI.Download, 22.dp, Color.White, 2.2f)
+                        VIcon(VI.Download, 22.dp, PureWhite, 2.2f)
                     }
                 }
             }
@@ -4541,12 +4718,12 @@ private fun FileCircleIcon(
                 val ring = this.size.width * 0.075f
 
                 drawCircle(
-                    Color.White.copy(alpha = 0.25f),
+                    PureWhite.copy(alpha = 0.25f),
                     style = androidx.compose.ui.graphics.drawscope.Stroke(width = ring)
                 )
 
                 drawArc(
-                    color = Color.White,
+                    color = PureWhite,
                     startAngle = -90f,
                     sweepAngle = 360f * progress.coerceIn(0.04f, 1f),
                     useCenter = false,
@@ -4557,12 +4734,12 @@ private fun FileCircleIcon(
                 )
             }
 
-            VIcon(VI.Close, size * 0.34f, Color.White, 2.6f)
+            VIcon(VI.Close, size * 0.34f, PureWhite, 2.6f)
         } else {
             VIcon(
                 if (state == 0) VI.Download else (glyph ?: VI.File),
                 size * 0.46f,
-                Color.White,
+                PureWhite,
                 2f
             )
         }
@@ -4805,12 +4982,12 @@ private fun AttachmentPreviewDialog(
                         .clickable(enabled = !sending) { onCancel() },
                     contentAlignment = Alignment.Center
                 ) {
-                    VIcon(VI.Close, 18.dp, Color.White, 2.4f)
+                    VIcon(VI.Close, 18.dp, PureWhite, 2.4f)
                 }
 
                 Spacer(Modifier.width(12.dp))
 
-                VText(
+                VTextDark(
                     if (isImage) "ارسال عکس" else if (isVideo) "ارسال ویدیو" else "ارسال فایل",
                     17,
                     Modifier.weight(1f),
@@ -4821,7 +4998,7 @@ private fun AttachmentPreviewDialog(
                     TextButton(onClick = onCrop) {
                         Text(
                             localizedText("برش"),
-                            color = Accent,
+                            color = Color(0xFF477B63),
                             fontSize = 15.sp
                         )
                     }
@@ -4834,7 +5011,7 @@ private fun AttachmentPreviewDialog(
                     .fillMaxWidth()
                     .padding(vertical = 12.dp)
                     .clip(RoundedCornerShape(22.dp))
-                    .background(SurfaceDark),
+                    .background(Color(0xFF111914)),
                 contentAlignment = Alignment.Center
             ) {
                 if (bitmap != null) {
@@ -4867,7 +5044,7 @@ private fun AttachmentPreviewDialog(
                                 filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
                             )
                         } else {
-                            VIcon(VI.Video, 64.dp, Color.White.copy(alpha = 0.2f), 1.5f)
+                            VIcon(VI.Video, 64.dp, PureWhite.copy(alpha = 0.2f), 1.5f)
                         }
 
                         Box(
@@ -4875,10 +5052,10 @@ private fun AttachmentPreviewDialog(
                                 .size(68.dp)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.5f))
-                                .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                                .border(1.dp, PureWhite.copy(alpha = 0.28f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            VIcon(VI.Play, 30.dp, Color.White)
+                            VIcon(VI.Play, 30.dp, PureWhite)
                         }
                     }
                 } else {
@@ -4894,7 +5071,7 @@ private fun AttachmentPreviewDialog(
 
                         Spacer(Modifier.height(16.dp))
 
-                        VText(
+                        VTextDark(
                             file.name,
                             15,
                             bold = true,
@@ -4904,13 +5081,13 @@ private fun AttachmentPreviewDialog(
 
                         Spacer(Modifier.height(4.dp))
 
-                        VText(
+                        VTextDark(
                             listOf(
                                 formatFileSize(file.bytes.size.toLong()),
                                 file.name.substringAfterLast('.', "").uppercase()
                             ).filter { it.isNotBlank() }.joinToString(" "),
                             12,
-                            color = Muted
+                            color = Color(0xFFA6B0A9)
                         )
                     }
                 }
@@ -4923,7 +5100,7 @@ private fun AttachmentPreviewDialog(
                             .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
                             .padding(horizontal = 9.dp, vertical = 4.dp)
                     ) {
-                        VText(infoText, 10, color = Color.White.copy(alpha = 0.9f), translate = false)
+                        VTextDark(infoText, 10, color = PureWhite.copy(alpha = 0.9f), translate = false)
                     }
                 }
             }
@@ -4933,15 +5110,15 @@ private fun AttachmentPreviewDialog(
                 onValueChange = onCaptionChange,
                 enabled = !sending,
                 maxLines = 4,
-                cursorBrush = SolidColor(Color.White),
+                cursorBrush = SolidColor(PureWhite),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(SurfaceLight, RoundedCornerShape(16.dp))
+                    .background(Color(0xFF19231D), RoundedCornerShape(16.dp))
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 textStyle = TextStyle(
                     textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Start,
-                    color = Color.White,
+                    color = PureWhite,
                     fontSize = 14.sp
                 ),
                 decorationBox = { inner ->
@@ -4949,7 +5126,7 @@ private fun AttachmentPreviewDialog(
                         if (caption.isEmpty()) {
                             Text(
                                 localizedText("افزودن کپشن..."),
-                                color = Muted,
+                                color = Color(0xFFA6B0A9),
                                 fontSize = 14.sp
                             )
                         }
@@ -4969,20 +5146,20 @@ private fun AttachmentPreviewDialog(
                         .fillMaxWidth()
                         .height(5.dp)
                         .clip(RoundedCornerShape(3.dp)),
-                    color = Accent,
-                    trackColor = Color.White.copy(alpha = 0.12f)
+                    color = Color(0xFF477B63),
+                    trackColor = PureWhite.copy(alpha = 0.12f)
                 )
 
                 Spacer(Modifier.height(6.dp))
 
-                VText(
+                VTextDark(
                     if (percent >= 99) {
                         "در حال پردازش…"
                     } else {
                         localizedText("در حال ارسال") + "  " + percent + "%"
                     },
                     11,
-                    color = Muted,
+                    color = Color(0xFFA6B0A9),
                     translate = false
                 )
 
@@ -4990,7 +5167,7 @@ private fun AttachmentPreviewDialog(
             }
 
             if (errorText.isNotBlank()) {
-                VText(errorText, 12, color = Color(0xFFFF8A80))
+                VTextDark(errorText, 12, color = Color(0xFFFF8A80))
                 Spacer(Modifier.height(8.dp))
             }
 
@@ -5003,7 +5180,7 @@ private fun AttachmentPreviewDialog(
                     enabled = !sending,
                     modifier = Modifier.weight(1f)
                 ) {
-                    VText("انصراف", 14)
+                    VTextDark("انصراف", 14)
                 }
 
                 Button(
@@ -5011,20 +5188,20 @@ private fun AttachmentPreviewDialog(
                     enabled = !sending,
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Accent,
-                        disabledContainerColor = Accent.copy(alpha = .5f)
+                        containerColor = Color(0xFF477B63),
+                        disabledContainerColor = Color(0xFF477B63).copy(alpha = .5f)
                     )
                 ) {
                     if (sending) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
-                            color = Color.White,
+                            color = PureWhite,
                             strokeWidth = 2.dp
                         )
                     } else {
-                        VIcon(VI.Send, 18.dp, Color.White, 2.2f, mirror = activeLanguage != "fa")
+                        VIcon(VI.Send, 18.dp, PureWhite, 2.2f, mirror = activeLanguage != "fa")
                         Spacer(Modifier.width(8.dp))
-                        VText("ارسال", 14)
+                        VTextDark("ارسال", 14)
                     }
                 }
             }
@@ -5744,7 +5921,7 @@ private fun ChatScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(localizedText("پاسخ"), color = Color.White)
+                        Text(localizedText("پاسخ"), color = TextMain)
                     }
 
                     TextButton(
@@ -5754,7 +5931,7 @@ private fun ChatScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(localizedText("ارسال به گفتگوی دیگر"), color = Color.White)
+                        Text(localizedText("ارسال به گفتگوی دیگر"), color = TextMain)
                     }
 
                     // ارسال به «پیام‌های ذخیره‌شده» برای همه‌ی انواع پیام (متن، عکس، فایل)
@@ -5804,7 +5981,7 @@ private fun ChatScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(localizedText("ارسال به پیام‌های ذخیره‌شده"), color = Color.White)
+                            Text(localizedText("ارسال به پیام‌های ذخیره‌شده"), color = TextMain)
                         }
                     }
 
@@ -5853,7 +6030,7 @@ private fun ChatScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(localizedText("ذخیره در دانلودها"), color = Color.White)
+                            Text(localizedText("ذخیره در دانلودها"), color = TextMain)
                         }
                     }
 
@@ -5874,7 +6051,7 @@ private fun ChatScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(localizedText("کپی متن"), color = Color.White)
+                            Text(localizedText("کپی متن"), color = TextMain)
                         }
                     }
 
@@ -5893,7 +6070,7 @@ private fun ChatScreen(
                         ) {
                             Text(
                                 localizedText("ویرایش پیام"),
-                                color = Color.White
+                                color = TextMain
                             )
                         }
                     }
@@ -5908,7 +6085,7 @@ private fun ChatScreen(
                     ) {
                         Text(
                             localizedText("حذف برای من"),
-                            color = Color.White
+                            color = TextMain
                         )
                     }
 
@@ -5983,7 +6160,7 @@ private fun ChatScreen(
             title = {
                 Text(
                     localizedText(if (deleteForEveryone) "حذف برای همه" else "حذف برای من"),
-                    color = Color.White
+                    color = TextMain
                 )
             },
             text = {
@@ -6041,7 +6218,7 @@ private fun ChatScreen(
                     Spacer(Modifier.height(15.dp))
 
                     BasicTextField(
-        cursorBrush = SolidColor(Color.White),
+        cursorBrush = SolidColor(TextMain),
                         value = editText,
                         onValueChange = {
                             editText = it
@@ -6056,7 +6233,7 @@ private fun ChatScreen(
                         textStyle = TextStyle(
                             textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Start,
-                            color = Color.White,
+                            color = TextMain,
                             fontSize = 14.sp
                         ),
                         decorationBox = { inner ->
@@ -6113,7 +6290,7 @@ private fun ChatScreen(
             onDismissRequest = { showMuteDialog = false },
             containerColor = SurfaceDark,
             shape = RoundedCornerShape(24.dp),
-            title = { Text("بی‌صدا کردن اعلان این گفتگو", color = Color.White) },
+            title = { Text("بی‌صدا کردن اعلان این گفتگو", color = TextMain) },
             text = {
                 Column {
                     listOf(
@@ -6147,7 +6324,7 @@ private fun ChatScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(label, color = Color.White)
+                            Text(label, color = TextMain)
                         }
                     }
                 }
@@ -6166,7 +6343,7 @@ private fun ChatScreen(
             onDismissRequest = { if (!menuBusy) showClearHistoryDialog = false },
             containerColor = SurfaceDark,
             shape = RoundedCornerShape(24.dp),
-            title = { Text("پاک‌کردن تاریخچه", color = Color.White) },
+            title = { Text("پاک‌کردن تاریخچه", color = TextMain) },
             text = { Text("تاریخچه این گفتگو فقط از حساب تو پاک می‌شود.", color = Muted) },
             confirmButton = {
                 TextButton(enabled = !menuBusy, onClick = { doClearHistory() }) { Text(if (menuBusy) "در حال انجام..." else "پاک‌کردن", color = ErrorColor) }
@@ -6180,7 +6357,7 @@ private fun ChatScreen(
             onDismissRequest = { if (!menuBusy) showBlockDialog = false },
             containerColor = SurfaceDark,
             shape = RoundedCornerShape(24.dp),
-            title = { Text("مسدودکردن کاربر", color = Color.White) },
+            title = { Text("مسدودکردن کاربر", color = TextMain) },
             text = { Text("با مسدودکردن این کاربر، گفتگو را ترک می‌کنی و دیگر نمی‌توانی از این مسیر با او ارتباط بگیری.", color = Muted) },
             confirmButton = {
                 TextButton(enabled = !menuBusy, onClick = {
@@ -6206,7 +6383,7 @@ private fun ChatScreen(
             onDismissRequest = { if (!menuBusy) showLeaveGroupDialog = false },
             containerColor = SurfaceDark,
             shape = RoundedCornerShape(24.dp),
-            title = { Text("ترک گروه", color = Color.White) },
+            title = { Text("ترک گروه", color = TextMain) },
             text = { Text("مطمئنی می‌خواهی از این گروه خارج شوی؟", color = Muted) },
             confirmButton = {
                 TextButton(enabled = !menuBusy, onClick = { doLeaveGroup() }) { Text(if (menuBusy) "در حال خروج..." else "ترک گروه", color = ErrorColor) }
@@ -6233,11 +6410,11 @@ private fun ChatScreen(
                 Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.06f))
+                    .background(InkTint.copy(alpha = 0.06f))
                     .clickable { onBack() },
                 contentAlignment = Alignment.Center
             ) {
-                VIcon(VI.Back, 22.dp, Color.White, 2.4f, mirror = activeLanguage == "fa")
+                VIcon(VI.Back, 22.dp, TextMain, 2.4f, mirror = activeLanguage == "fa")
             }
 
             Spacer(Modifier.width(10.dp))
@@ -6311,7 +6488,7 @@ private fun ChatScreen(
 
             Box {
                 TextButton(onClick = { showChatMenu = true }) {
-                    VIcon(VI.More, 22.dp, Color.White)
+                    VIcon(VI.More, 22.dp, TextMain)
                 }
                 DropdownMenu(
                     expanded = showChatMenu,
@@ -6319,11 +6496,11 @@ private fun ChatScreen(
                     modifier = Modifier.vCard(16.dp)
                 ) {
                     DropdownMenuItem(
-                        text = { Text("جست‌وجو در گفتگو", color = Color.White) },
+                        text = { Text("جست‌وجو در گفتگو", color = TextMain) },
                         onClick = { showChatMenu = false; searchMode = true }
                     )
                     DropdownMenuItem(
-                        text = { Text("پاک‌کردن تاریخچه برای من", color = Color.White) },
+                        text = { Text("پاک‌کردن تاریخچه برای من", color = TextMain) },
                         onClick = {
                             showChatMenu = false
                             if (ChatPrefs.confirmDestructive) showClearHistoryDialog = true else doClearHistory()
@@ -6334,7 +6511,7 @@ private fun ChatScreen(
                             text = {
                                 Text(
                                     if (chat.isMuted) "فعال‌کردن اعلان گفتگو" else "بی‌صدا کردن اعلان",
-                                    color = Color.White
+                                    color = TextMain
                                 )
                             },
                             onClick = {
@@ -6384,14 +6561,14 @@ private fun ChatScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BasicTextField(
-        cursorBrush = SolidColor(Color.White),
+        cursorBrush = SolidColor(TextMain),
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                     textStyle = TextStyle(
                             textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Start,color = Color.White, fontSize = 13.sp),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Start,color = TextMain, fontSize = 13.sp),
                     decorationBox = { inner ->
                         Box(Modifier.fillMaxWidth(), contentAlignment = fieldAlign(searchQuery)) {
                             if (searchQuery.isEmpty()) Text("جست‌وجوی متن پیام...", color = Muted, fontSize = 12.sp)
@@ -6494,10 +6671,10 @@ private fun ChatScreen(
                                 ) {
                                     Box(
                                         Modifier
-                                            .background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                                            .background(InkTint.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
                                             .padding(horizontal = 12.dp, vertical = 4.dp)
                                     ) {
-                                        VText(row.label, 11, color = Color.White.copy(alpha = 0.85f), bold = true, translate = false)
+                                        VText(row.label, 11, color = InkTint.copy(alpha = 0.85f), bold = true, translate = false)
                                     }
                                 }
                             } else {
@@ -6552,7 +6729,7 @@ private fun ChatScreen(
                     Modifier
                         .width(3.dp)
                         .height(32.dp)
-                        .background(Color(0xFF8BC7A8), RoundedCornerShape(2.dp))
+                        .background(AccentSoft, RoundedCornerShape(2.dp))
                 )
 
                 Spacer(Modifier.width(10.dp))
@@ -6562,7 +6739,7 @@ private fun ChatScreen(
                         (if (activeLanguage == "en") "Reply to " else "پاسخ به ") +
                             LocalContactNames.resolve(replyTarget.senderId, replyTarget.senderName),
                         11,
-                        color = Color(0xFF8BC7A8),
+                        color = AccentSoft,
                         bold = true,
                         maxLines = 1,
                         translate = false
@@ -6619,7 +6796,7 @@ private fun ChatScreen(
                                 .clickable(enabled = !sending) { sendTextMessage() },
                             contentAlignment = Alignment.Center
                         ) {
-                            VIcon(VI.Send, 24.dp, Color.White, 2f, mirror = activeLanguage != "fa")
+                            VIcon(VI.Send, 24.dp, TextMain, 2f, mirror = activeLanguage != "fa")
                         }
                     } else {
                         VoiceMicButton(
@@ -6708,7 +6885,7 @@ private fun ChatScreen(
                 }
             } else {
                 BasicTextField(
-                    cursorBrush = SolidColor(Color.White),
+                    cursorBrush = SolidColor(TextMain),
                     value = input,
                     onValueChange = { input = it },
                     keyboardOptions = if (ChatPrefs.enterToSend) {
@@ -6727,7 +6904,7 @@ private fun ChatScreen(
                     textStyle = TextStyle(
                         textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Start,
-                        color = Color.White,
+                        color = TextMain,
                         fontSize = chatTextSize(14).sp
                     ),
                     decorationBox = { inner ->
@@ -6757,7 +6934,7 @@ private fun ChatScreen(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        VIcon(VI.Clip, 24.dp, Color.White.copy(alpha = 0.85f), 2f)
+                        VIcon(VI.Clip, 24.dp, InkTint.copy(alpha = 0.85f), 2f)
                     }
 
                     DropdownMenu(
@@ -6840,12 +7017,12 @@ private fun MessageBubble(
                 Box(
                     Modifier
                         .widthIn(max = 290.dp)
-                        .background(Color.White.copy(alpha = 0.07f), RoundedCornerShape(14.dp))
+                        .background(InkTint.copy(alpha = 0.07f), RoundedCornerShape(14.dp))
                         .padding(horizontal = 12.dp, vertical = 5.dp)
                 ) {
                     androidx.compose.material3.Text(
                         text = text,
-                        color = Color.White.copy(alpha = 0.85f),
+                        color = InkTint.copy(alpha = 0.85f),
                         fontSize = 11.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
@@ -6914,7 +7091,7 @@ private fun MessageBubble(
                     (if (activeLanguage == "en") "Forwarded from " else "ارسال‌شده از ") +
                         message.forwardedFromName,
                     10,
-                    color = Color(0xFF9BC7AC),
+                    color = LinkColor,
                     bold = true,
                     maxLines = 1,
                     translate = false
@@ -6940,7 +7117,7 @@ private fun MessageBubble(
                         Modifier
                             .width(3.dp)
                             .fillMaxHeight()
-                            .background(Color(0xFF8BC7A8), RoundedCornerShape(2.dp))
+                            .background(AccentSoft, RoundedCornerShape(2.dp))
                     )
 
                     Column(Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
@@ -6948,7 +7125,7 @@ private fun MessageBubble(
                             VText(
                                 LocalContactNames.resolve(message.replySenderId, message.replySenderName),
                                 10,
-                                color = Color(0xFF8BC7A8),
+                                color = AccentSoft,
                                 bold = true,
                                 maxLines = 1,
                                 translate = false
@@ -6960,7 +7137,7 @@ private fun MessageBubble(
                                     message.replyDeleted
                                 ),
                                 11,
-                                color = Color.White.copy(alpha = 0.8f),
+                                color = InkTint.copy(alpha = 0.8f),
                                 maxLines = 2,
                                 translate = false
                             )
@@ -6991,7 +7168,7 @@ private fun MessageBubble(
                             attachmentCaption,
                             chatTextSize(14),
                             modifier = Modifier.widthIn(max = 240.dp),
-                            color = Color.White, translate = false
+                            color = TextMain, translate = false
 )
                     }
                 }
@@ -7011,7 +7188,7 @@ private fun MessageBubble(
                             attachmentCaption,
                             chatTextSize(14),
                             modifier = Modifier.widthIn(max = 240.dp),
-                            color = Color.White, translate = false
+                            color = TextMain, translate = false
 )
                     }
                 }
@@ -7038,10 +7215,16 @@ private fun MessageBubble(
                             attachmentCaption,
                             chatTextSize(14),
                             modifier = Modifier.widthIn(max = 240.dp),
-                            color = Color.White,
+                            color = TextMain,
                             translate = false
                         )
                     }
+                }
+
+                !message.isDeleted &&
+                    message.messageType == "text" &&
+                    message.content.startsWith(ORDER_MARKER) -> {
+                    OrderCard(message.content)
                 }
 
                 else -> {
@@ -7081,7 +7264,7 @@ private fun MessageBubble(
                         androidx.compose.material3.Text(
                             text = buildLinkedMessage(shownText, onMention, onInvite),
                             modifier = bodyModifier,
-                            color = Color.White,
+                            color = TextMain,
                             fontSize = chatTextSize(14).sp,
                             textAlign = if (ltrText) androidx.compose.ui.text.style.TextAlign.Left else androidx.compose.ui.text.style.TextAlign.Unspecified,
                             style = if (ltrText) {
@@ -7097,7 +7280,7 @@ private fun MessageBubble(
                             shownText,
                             chatTextSize(14),
                             modifier = bodyModifier,
-                            color = Color.White,
+                            color = TextMain,
                             translate = false,
                             forceLtr = ltrText
                         )
@@ -7115,14 +7298,14 @@ private fun MessageBubble(
                     VText(
                         "ویرایش‌شده · ",
                         9,
-                        color = Color.White.copy(alpha = .7f)
+                        color = InkTint.copy(alpha = .7f)
                     )
                 }
 
                 VText(
                     formatTime(message.createdAt),
                     9,
-                    color = Color.White.copy(alpha = .7f)
+                    color = InkTint.copy(alpha = .7f)
                 )
 
                 if (mine && message.receiptStatus != "none") {
@@ -7130,7 +7313,7 @@ private fun MessageBubble(
                     VIcon(
                         if (message.receiptStatus == "read") VI.DoubleCheck else VI.Check,
                         14.dp,
-                        if (message.receiptStatus == "read") Color(0xFF8FE3B8) else Color.White.copy(alpha = .75f),
+                        if (message.receiptStatus == "read") ReadTick else InkTint.copy(alpha = .75f),
                         2.4f
                     )
                 }
@@ -7473,7 +7656,7 @@ private fun ContactsScreen(
                             VText(
                                 if (isMember) "اعضای VYRO" else "دعوت به VYRO",
                                 13,
-                                color = if (isMember) Color(0xFF8BC7A8) else Muted,
+                                color = if (isMember) AccentSoft else Muted,
                                 bold = true
                             )
                             Spacer(Modifier.height(3.dp))
@@ -7528,7 +7711,7 @@ private fun ContactsScreen(
                                     contact.phone
                                 },
                                 10,
-                                color = if (user != null) Color(0xFF8BC7A8) else Muted,
+                                color = if (user != null) AccentSoft else Muted,
                                 maxLines = 1
                             )
                         }
@@ -7676,7 +7859,7 @@ private fun PublicUserProfileScreen(
                         onDismissRequest = { if (!blockBusy) showBlockConfirm = false },
                         containerColor = SurfaceDark,
             shape = RoundedCornerShape(24.dp),
-                        title = { Text("مسدود کردن کاربر", color = Color.White) },
+                        title = { Text("مسدود کردن کاربر", color = TextMain) },
                         text = {
                             Text(
                                 "این کاربر دیگه نمی‌تونه به تو پیام بده و تو هم نمی‌تونی به اون پیام بدی. هر وقت خواستی از همین صفحه رفع مسدودی می‌کنی.",
@@ -7727,7 +7910,7 @@ private fun GroupInputField(
     singleLine: Boolean = true
 ) {
     BasicTextField(
-        cursorBrush = SolidColor(Color.White),
+        cursorBrush = SolidColor(TextMain),
         value = value,
         onValueChange = onChange,
         singleLine = singleLine,
@@ -7738,7 +7921,7 @@ private fun GroupInputField(
         textStyle = TextStyle(
                             textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Start,
-            color = Color.White,
+            color = TextMain,
             fontSize = 14.sp,
             lineHeight = 22.sp,
             fontFamily = YekanFontFamily
@@ -8205,7 +8388,7 @@ private fun GroupInfoScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(localizedText("ارتقا به مدیر"), color = Color.White)
+                            Text(localizedText("ارتقا به مدیر"), color = TextMain)
                         }
                     }
 
@@ -8220,7 +8403,7 @@ private fun GroupInfoScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(localizedText("عزل از مدیری"), color = Color.White)
+                            Text(localizedText("عزل از مدیری"), color = TextMain)
                         }
                     }
 
@@ -8394,7 +8577,7 @@ private fun SettingsNavigation(
 @Composable
 private fun SettingsSectionTitle(title: String) {
     Spacer(Modifier.height(20.dp))
-    VText(title, 12, color = Color(0xFF8BC7A8), bold = true, modifier = Modifier.padding(horizontal = 6.dp))
+    VText(title, 12, color = AccentSoft, bold = true, modifier = Modifier.padding(horizontal = 6.dp))
     Spacer(Modifier.height(8.dp))
 }
 
@@ -8431,7 +8614,7 @@ private fun ChatSwitchRow(
                 checkedTrackColor = Accent,
                 checkedThumbColor = Color.White,
                 checkedBorderColor = Accent,
-                uncheckedTrackColor = Color(0xFF1B2B23),
+                uncheckedTrackColor = SwitchTrackOff,
                 uncheckedThumbColor = Muted,
                 uncheckedBorderColor = Hairline
             )
@@ -8751,7 +8934,7 @@ private fun PrivacyVisibilityRow(
                     VText(
                         title,
                         11,
-                        color = Color.White,
+                        color = TextMain,
                         bold = selected == value
                     )
                 }
@@ -8956,6 +9139,31 @@ private fun SettingsScreen(
             }
 
             Spacer(Modifier.height(9.dp))
+        }
+
+        // تم روشن (پیش‌فرض: تیره)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .vCard(17.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                VText("تم روشن", 14, bold = true)
+                VText("ظاهر سفید برای برنامه؛ پیش‌فرض همان تم تیره است", 11, color = Muted)
+            }
+            androidx.compose.material3.Switch(
+                checked = AppTheme.light,
+                onCheckedChange = { AppTheme.set(it) },
+                colors = androidx.compose.material3.SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = Accent,
+                    uncheckedThumbColor = Muted,
+                    uncheckedTrackColor = SwitchTrackOff,
+                    uncheckedBorderColor = Color.Transparent
+                )
+            )
         }
     }
 }
@@ -9207,7 +9415,7 @@ private fun AccountScreen(
                         VText(
                             phoneInput.ifBlank { "شماره ثبت‌شده حساب" },
                             14,
-                            color = if (phoneInput.isBlank()) Muted else Color.White
+                            color = if (phoneInput.isBlank()) Muted else TextMain
                         )
                     }
 
@@ -9240,7 +9448,7 @@ private fun AccountScreen(
                     VText(
                         successMessage,
                         11,
-                        color = Color(0xFF8BC7A8)
+                        color = AccentSoft
                     )
                 }
 
@@ -9343,7 +9551,7 @@ private fun AccountScreen(
             onDismissRequest = { showLogoutConfirm = false },
             containerColor = SurfaceDark,
             shape = RoundedCornerShape(24.dp),
-            title = { Text("خروج از حساب کاربری", color = Color.White) },
+            title = { Text("خروج از حساب کاربری", color = TextMain) },
             text = { Text("مطمئنی می‌خوای از حساب خارج بشی؟", color = Muted) },
             confirmButton = {
                 TextButton(
@@ -9410,7 +9618,7 @@ private fun ProfileAvatar(
                 ),
                 CircleShape
             )
-            .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape),
+            .border(1.dp, InkTint.copy(alpha = 0.10f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
@@ -9430,7 +9638,7 @@ private fun ProfileAvatar(
                 fallback.ifBlank { "V" }.take(1),
                 (size / 2.4f).toInt(),
                 bold = true,
-                color = Color.White
+                color = PureWhite
             )
         }
     }
@@ -9561,7 +9769,7 @@ private fun ToggleSettingsScreen(
                         checkedThumbColor = Color.White,
                         checkedTrackColor = Accent,
                         checkedBorderColor = Accent,
-                        uncheckedTrackColor = Color(0xFF1B2B23),
+                        uncheckedTrackColor = SwitchTrackOff,
                         uncheckedThumbColor = Muted,
                         uncheckedBorderColor = Hairline
                     )
@@ -9613,7 +9821,7 @@ private fun Header(
                 .clickable { onBack() },
             contentAlignment = Alignment.Center
         ) {
-            VIcon(VI.Back, 22.dp, Color.White, 2.4f, mirror = activeLanguage == "fa")
+            VIcon(VI.Back, 22.dp, TextMain, 2.4f, mirror = activeLanguage == "fa")
         }
 
         Spacer(Modifier.width(12.dp))
@@ -9640,14 +9848,14 @@ private fun Avatar(
                 ),
                 CircleShape
             )
-            .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape),
+            .border(1.dp, InkTint.copy(alpha = 0.10f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         VText(
             text.ifBlank { "?" }.take(1),
             (size / 2.4f).toInt(),
             bold = true,
-            color = Color.White
+            color = PureWhite
         )
     }
 }
@@ -9657,7 +9865,7 @@ private fun VText(
     text: String,
     size: Int = 14,
     modifier: Modifier = Modifier,
-    color: Color = Color.White,
+    color: Color = TextMain,
     bold: Boolean = false,
     maxLines: Int = Int.MAX_VALUE,
     translate: Boolean = true,
@@ -9666,7 +9874,7 @@ private fun VText(
     androidx.compose.material3.Text(
         text = if (translate) localizedText(text) else text,
         modifier = modifier,
-        color = color,
+        color = resolveInk(color),
         fontSize = size.sp,
         textAlign = if (forceLtr) androidx.compose.ui.text.style.TextAlign.Left else androidx.compose.ui.text.style.TextAlign.Unspecified,
         style = if (forceLtr) {
@@ -9688,6 +9896,21 @@ private fun VText(
     )
 }
 
+/** مثل VText، ولی برای صفحه‌های همیشه‌تیره (نمایشگر عکس/ویدیو و پیش‌نمایش ارسال) */
+@Composable
+private fun VTextDark(
+    text: String,
+    size: Int = 14,
+    modifier: Modifier = Modifier,
+    color: Color = PureWhite,
+    bold: Boolean = false,
+    maxLines: Int = Int.MAX_VALUE,
+    translate: Boolean = true,
+    forceLtr: Boolean = false
+) {
+    VText(text, size, modifier, if (color == TextMain || color == Color.White) PureWhite else color, bold, maxLines, translate, forceLtr)
+}
+
 @Composable
 private fun VInput(
     value: String,
@@ -9695,7 +9918,7 @@ private fun VInput(
     hint: String
 ) {
     BasicTextField(
-        cursorBrush = SolidColor(Color.White),
+        cursorBrush = SolidColor(TextMain),
         value = value,
         onValueChange = onChange,
         modifier = Modifier
@@ -9705,7 +9928,7 @@ private fun VInput(
         textStyle = TextStyle(
                             textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Start,
-            color = Color.White,
+            color = TextMain,
             fontSize = 14.sp,
             lineHeight = 22.sp,
             fontFamily = YekanFontFamily
@@ -9772,7 +9995,7 @@ private fun extractInviteToken(uri: Uri?): String? {
 private val MENTION_REGEX = Regex("(?<![A-Za-z0-9_])@([A-Za-z][A-Za-z0-9_]{4,31})")
 private val INVITE_LINK_REGEX =
     Regex("(?:https?://[^\\s]*?/join\\.php\\?t=|vyro://join/)([a-f0-9]{32})")
-private val LinkColor = Color(0xFF9BC7AC)
+private val LinkColor: Color get() = themed(0xFF9BC7AC, 0xFF2E7D5B)
 private val PUBLIC_USERNAME_REGEX = Regex("^[A-Za-z][A-Za-z0-9_]{4,31}\$")
 
 private fun hasMessageLinks(text: String): Boolean =
@@ -10390,7 +10613,7 @@ private fun SavedMessagesAvatar(size: Int) {
         VIcon(
             VI.Bookmark,
             (size * 0.52f).dp,
-            Color.White,
+            PureWhite,
             1.9f
         )
     }
@@ -10715,9 +10938,9 @@ private fun ShopChip(text: String, selected: Boolean, icon: VI?, onClick: () -> 
         horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         if (icon != null) {
-            VIcon(icon, 17.dp, if (selected) Color.White else Muted, 1.9f)
+            VIcon(icon, 17.dp, if (selected) TextMain else Muted, 1.9f)
         }
-        VText(text, 12, color = if (selected) Color.White else Muted, bold = selected)
+        VText(text, 12, color = if (selected) TextMain else Muted, bold = selected)
     }
 }
 
@@ -10731,7 +10954,7 @@ private fun ShopRoundButton(icon: VI, badge: Int = 0, mirror: Boolean = false, o
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
-            VIcon(icon, 20.dp, Color.White, 2f, mirror = mirror)
+            VIcon(icon, 20.dp, TextMain, 2f, mirror = mirror)
         }
 
         if (badge > 0) {
@@ -10762,7 +10985,7 @@ private fun ShopQtyStepper(qty: Int, onChange: (Int) -> Unit, compact: Boolean =
         Box(
             Modifier.size(box).clickable { onChange(qty + 1) },
             contentAlignment = Alignment.Center
-        ) { VIcon(VI.Plus, 16.dp, Color.White, 2.4f) }
+        ) { VIcon(VI.Plus, 16.dp, TextMain, 2.4f) }
 
         Box(Modifier.widthIn(min = 26.dp), contentAlignment = Alignment.Center) {
             VText(shopFa(qty.toString()), 13, bold = true, translate = false)
@@ -10771,12 +10994,12 @@ private fun ShopQtyStepper(qty: Int, onChange: (Int) -> Unit, compact: Boolean =
         Box(
             Modifier.size(box).clickable { onChange(qty - 1) },
             contentAlignment = Alignment.Center
-        ) { VIcon(if (qty <= 1) VI.Trash else VI.Minus, 16.dp, Color.White, 2.4f) }
+        ) { VIcon(if (qty <= 1) VI.Trash else VI.Minus, 16.dp, TextMain, 2.4f) }
     }
 }
 
 @Composable
-private fun ShopBadge(text: String, background: Color, textColor: Color = Color.White) {
+private fun ShopBadge(text: String, background: Color, textColor: Color = PureWhite) {
     Box(
         Modifier
             .background(background, RoundedCornerShape(8.dp))
@@ -10811,7 +11034,7 @@ private fun ShopProductCard(
                     Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    VText("ناموجود", 13, color = Color(0xFFFF8A80), bold = true)
+                    VText("ناموجود", 13, color = ErrorSoft, bold = true)
                 }
             }
 
@@ -10841,16 +11064,22 @@ private fun ShopProductCard(
 
             Spacer(Modifier.height(5.dp))
 
+            // اسم فروشگاه بالا، دسته‌بندی زیرش
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                VIcon(VI.Store, 13.dp, AccentSoft, 1.8f)
+                VText(product.channel.name, 11, color = AccentSoft, bold = true, maxLines = 1, translate = false)
+            }
+
+            Spacer(Modifier.height(2.dp))
+
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 VIcon(shopCategoryIcon(product.category), 13.dp, Muted, 1.8f)
                 VText(shopCategoryLabel(product.category), 10, color = Muted, maxLines = 1)
             }
 
-            VText(product.channel.name, 10, color = Muted.copy(alpha = 0.8f), maxLines = 1, translate = false)
-
             Spacer(Modifier.height(6.dp))
 
-            VText(shopPrice(product.price), 13, color = Color(0xFF8BC7A8), bold = true, translate = false)
+            VText(shopPrice(product.price), 13, color = AccentSoft, bold = true, translate = false)
 
             if (product.oldPrice != null && discount != null) {
                 androidx.compose.material3.Text(
@@ -10891,7 +11120,7 @@ private fun ShopProductCard(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    VIcon(VI.Cart, 16.dp, Color.White, 2f)
+                    VIcon(VI.Cart, 16.dp, TextMain, 2f)
                     Spacer(Modifier.width(6.dp))
                     VText(
                         if (product.availability == "preorder") "پیش‌سفارش" else "افزودن به سبد",
@@ -11038,13 +11267,13 @@ private fun ShopListScreen(
                 value = query,
                 onValueChange = { query = it.take(80) },
                 singleLine = true,
-                cursorBrush = SolidColor(Color.White),
+                cursorBrush = SolidColor(TextMain),
                 modifier = Modifier.weight(1f),
                 textStyle = TextStyle(
                     fontFamily = YekanFontFamily,
                     textDirection = androidx.compose.ui.text.style.TextDirection.ContentOrRtl,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Start,
-                    color = Color.White,
+                    color = TextMain,
                     fontSize = 14.sp
                 ),
                 decorationBox = { inner ->
@@ -11102,7 +11331,7 @@ private fun ShopListScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    VIcon(VI.Sort, 16.dp, Color.White, 2f)
+                    VIcon(VI.Sort, 16.dp, TextMain, 2f)
                     VText(shopSortOptions.firstOrNull { it.first == sort }?.second ?: "جدیدترین", 12)
                 }
 
@@ -11117,7 +11346,7 @@ private fun ShopListScreen(
                                 VText(
                                     option.second,
                                     14,
-                                    color = if (sort == option.first) Color(0xFF8BC7A8) else Color.White,
+                                    color = if (sort == option.first) AccentSoft else TextMain,
                                     bold = sort == option.first
                                 )
                             },
@@ -11140,7 +11369,7 @@ private fun ShopListScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                VIcon(VI.Settings, 16.dp, Color.White, 2f)
+                VIcon(VI.Settings, 16.dp, TextMain, 2f)
                 VText(
                     if (activeFilters > 0) "فیلتر (" + shopFa(activeFilters.toString()) + ")" else "فیلتر",
                     12
@@ -11168,7 +11397,7 @@ private fun ShopListScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        VText(error, 13, color = Color(0xFFFF8A80))
+                        VText(error, 13, color = ErrorSoft)
                         Spacer(Modifier.height(12.dp))
                         OutlinedButton(onClick = { load(true) }) { VText("تلاش دوباره", 13) }
                     }
@@ -11273,7 +11502,7 @@ private fun ShopListScreen(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = Accent,
                                 checkedBorderColor = Accent,
-                                uncheckedTrackColor = Color(0xFF1B2B23),
+                                uncheckedTrackColor = SwitchTrackOff,
                                 uncheckedThumbColor = Muted,
                                 uncheckedBorderColor = Hairline
                             )
@@ -11287,7 +11516,7 @@ private fun ShopListScreen(
                     maxPrice = maxDraft
                     onlyAvailable = availDraft
                     showFilter = false
-                }) { VText("اعمال", 14, color = Color(0xFF8BC7A8), bold = true) }
+                }) { VText("اعمال", 14, color = AccentSoft, bold = true) }
             },
             dismissButton = {
                 TextButton(onClick = {
@@ -11307,7 +11536,7 @@ private fun ShopNumberField(value: String, hint: String, onChange: (String) -> U
         value = value,
         onValueChange = { onChange(it.filter { c -> c.isDigit() }.take(12)) },
         singleLine = true,
-        cursorBrush = SolidColor(Color.White),
+        cursorBrush = SolidColor(TextMain),
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
             keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
         ),
@@ -11319,7 +11548,7 @@ private fun ShopNumberField(value: String, hint: String, onChange: (String) -> U
             fontFamily = YekanFontFamily,
             textDirection = androidx.compose.ui.text.style.TextDirection.Ltr,
             textAlign = androidx.compose.ui.text.style.TextAlign.Start,
-            color = Color.White,
+            color = TextMain,
             fontSize = 14.sp
         ),
         decorationBox = { inner ->
@@ -11340,7 +11569,8 @@ private fun ShopProductScreen(
     productId: Int,
     onBack: () -> Unit,
     onOpenCart: () -> Unit,
-    onChatOpen: (Int) -> Unit
+    onChatOpen: (Int) -> Unit,
+    onOpenChannel: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
 
@@ -11404,7 +11634,7 @@ private fun ShopProductScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                VText(error.ifBlank { "محصول پیدا نشد" }, 13, color = Color(0xFFFF8A80))
+                VText(error.ifBlank { "محصول پیدا نشد" }, 13, color = ErrorSoft)
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(onClick = { load() }) { VText("تلاش دوباره", 13) }
             }
@@ -11469,7 +11699,7 @@ private fun ShopProductScreen(
                                             Modifier
                                                 .size(if (i == pagerState.currentPage) 8.dp else 6.dp)
                                                 .background(
-                                                    if (i == pagerState.currentPage) Color.White else Color.White.copy(alpha = 0.45f),
+                                                    if (i == pagerState.currentPage) PureWhite else PureWhite.copy(alpha = 0.45f),
                                                     CircleShape
                                                 )
                                         )
@@ -11489,6 +11719,15 @@ private fun ShopProductScreen(
                         Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        Row(
+                            Modifier.clickable { onOpenChannel(d.channel.slug) },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            VIcon(VI.Store, 16.dp, AccentSoft, 1.9f)
+                            VText(d.channel.name, 14, color = AccentSoft, bold = true, maxLines = 1, translate = false)
+                        }
+
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -11514,7 +11753,7 @@ private fun ShopProductScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             if (d.price != null) {
-                                VText(shopPrice(d.price), 22, color = Color(0xFF8BC7A8), bold = true, translate = false)
+                                VText(shopPrice(d.price), 22, color = AccentSoft, bold = true, translate = false)
 
                                 if (d.oldPrice != null && discount != null) {
                                     androidx.compose.material3.Text(
@@ -11597,11 +11836,11 @@ private fun ShopProductScreen(
                                         if (joinBusy) {
                                             CircularProgressIndicator(
                                                 modifier = Modifier.size(16.dp),
-                                                color = Color.White,
+                                                color = TextMain,
                                                 strokeWidth = 2.dp
                                             )
                                         } else {
-                                            VIcon(if (isMember) VI.Check else VI.Plus, 16.dp, Color.White, 2.4f)
+                                            VIcon(if (isMember) VI.Check else VI.Plus, 16.dp, TextMain, 2.4f)
                                             Spacer(Modifier.width(6.dp))
                                             VText(if (isMember) "عضو کانال هستید" else "عضویت در کانال", 12, bold = true)
                                         }
@@ -11611,12 +11850,12 @@ private fun ShopProductScreen(
                                         Modifier
                                             .clip(RoundedCornerShape(14.dp))
                                             .border(1.dp, Hairline, RoundedCornerShape(14.dp))
-                                            .clickable { openBusinessChannel(context, d.channel.slug) }
+                                            .clickable { onOpenChannel(d.channel.slug) }
                                             .padding(horizontal = 12.dp, vertical = 11.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        VIcon(VI.ExternalLink, 16.dp, Color.White, 2f)
+                                        VIcon(VI.ExternalLink, 16.dp, TextMain, 2f)
                                         VText("مشاهده کانال", 12)
                                     }
                                 }
@@ -11640,7 +11879,7 @@ private fun ShopProductScreen(
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    VIcon(VI.Chats, 16.dp, Color.White, 2f)
+                                    VIcon(VI.Chats, 16.dp, TextMain, 2f)
                                     Spacer(Modifier.width(6.dp))
                                     VText("گفتگو با فروشنده", 12)
                                 }
@@ -11653,7 +11892,7 @@ private fun ShopProductScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 VText("توضیحات", 14, bold = true)
-                                VText(d.description, 13, color = Color.White.copy(alpha = 0.88f), translate = false)
+                                VText(d.description, 13, color = InkTint.copy(alpha = 0.88f), translate = false)
                             }
                         }
 
@@ -11687,7 +11926,7 @@ private fun ShopProductScreen(
                         VText(
                             if (d.price != null) shopPrice(d.price) else "—",
                             15,
-                            color = Color(0xFF8BC7A8),
+                            color = AccentSoft,
                             bold = true,
                             translate = false
                         )
@@ -11728,7 +11967,7 @@ private fun ShopProductScreen(
                                 .padding(horizontal = 20.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            VIcon(VI.Cart, 18.dp, Color.White, 2f)
+                            VIcon(VI.Cart, 18.dp, TextMain, 2f)
                             Spacer(Modifier.width(8.dp))
                             VText(
                                 if (d.availability == "preorder") "پیش‌سفارش و افزودن به سبد" else "افزودن به سبد خرید",
@@ -11749,23 +11988,32 @@ private fun ShopProductScreen(
 
 // ---------------------- سبد خرید ----------------------
 
-private fun shopOrderText(channelName: String, items: List<CartItem>): String {
-    val sb = StringBuilder()
-    sb.append("سفارش جدید از فروشگاه VYRO\n")
-    sb.append("فروشگاه: ").append(channelName).append("\n\n")
-
-    var total = 0L
-    items.forEachIndexed { index, item ->
-        val line = item.price * item.qty
-        total += line
-
-        sb.append(shopFa((index + 1).toString())).append(") ").append(item.title).append("\n")
-        sb.append("    ").append(shopFa(item.qty.toString())).append(" × ")
-            .append(shopPrice(item.price)).append(" = ").append(shopPrice(line)).append("\n")
+private fun shopOrderText(channelName: String, items: List<CartItem>, code: String = ""): String {
+    fun build(withCovers: Boolean): String {
+        val arr = org.json.JSONArray()
+        var total = 0L
+        items.take(30).forEach { item ->
+            total += item.price * item.qty
+            val o = org.json.JSONObject()
+                .put("id", item.productId)
+                .put("t", item.title.take(70))
+                .put("q", item.qty)
+                .put("p", item.price)
+            if (withCovers && !item.coverUrl.isNullOrBlank()) o.put("c", item.coverUrl)
+            arr.put(o)
+        }
+        return ORDER_MARKER + org.json.JSONObject()
+            .put("v", 1)
+            .put("shop", channelName.take(60))
+            .put("code", code)
+            .put("link", if (code.isBlank()) "" else "vyro://order/$code")
+            .put("total", total)
+            .put("items", arr)
+            .toString()
     }
 
-    sb.append("\nجمع کل: ").append(shopPrice(total))
-    return sb.toString()
+    val full = build(true)
+    return if (full.length <= 3800) full else build(false)
 }
 
 @Composable
@@ -11778,6 +12026,9 @@ private fun ShopCartScreen(
 ) {
     val context = LocalContext.current
     var sendingChannel by remember { mutableStateOf(0) }
+    // سفارش ثبت‌شده: کد، گفتگو با فروشنده، نام فروشگاه
+    var placed by remember { mutableStateOf<Triple<String, Int, String>?>(null) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
 
     val groups = ShopCart.items.groupBy { it.channelId }
     val grandTotal = ShopCart.items.sumOf { it.price * it.qty }
@@ -11792,28 +12043,81 @@ private fun ShopCartScreen(
         }
 
         sendingChannel = channelId
-        val text = shopOrderText(items.first().channelName, items)
+        val shopName = items.first().channelName
 
-        ApiClient.createPrivateChatById(token, ownerId) { chatResult ->
-            chatResult.onSuccess { chatId ->
-                ApiClient.sendMessage(token, chatId, text) { sendResult ->
-                    sendingChannel = 0
+        // ۱) ثبت سفارش روی سرور (کد و لینک یکتا) ← ۲) ارسال کارت سفارش در گفتگو با فروشنده
+        ApiClient.createOrder(token, channelId, items.map { it.productId to it.qty }, "") { orderResult ->
+            orderResult.onFailure {
+                sendingChannel = 0
+                Toast.makeText(context, it.message ?: "ثبت سفارش ناموفق بود", Toast.LENGTH_SHORT).show()
+            }
+            orderResult.onSuccess { order ->
+                val code = order.optString("code")
+                ShopCart.removeChannel(context, userId, channelId)
+                val text = shopOrderText(shopName, items, code)
 
-                    sendResult.onSuccess {
-                        ShopCart.removeChannel(context, userId, channelId)
-                        Toast.makeText(context, "سفارش برای فروشنده ارسال شد", Toast.LENGTH_SHORT).show()
-                        onChatOpen(chatId)
+                ApiClient.createPrivateChatById(token, ownerId) { chatResult ->
+                    chatResult.onSuccess { chatId ->
+                        ApiClient.sendMessage(token, chatId, text) { sendResult ->
+                            sendingChannel = 0
+                            sendResult.onFailure {
+                                Toast.makeText(context, "سفارش ثبت شد ولی پیامش به فروشنده نرسید", Toast.LENGTH_SHORT).show()
+                            }
+                            placed = Triple(code, chatId, shopName)
+                        }
                     }
-                    sendResult.onFailure {
-                        Toast.makeText(context, it.message ?: "ارسال سفارش ناموفق بود", Toast.LENGTH_SHORT).show()
+                    chatResult.onFailure {
+                        sendingChannel = 0
+                        placed = Triple(code, 0, shopName)
                     }
                 }
             }
-            chatResult.onFailure {
-                sendingChannel = 0
-                Toast.makeText(context, it.message ?: "ارسال سفارش ناموفق بود", Toast.LENGTH_SHORT).show()
-            }
         }
+    }
+
+    placed?.let { (code, chatId, shopName) ->
+        val link = "vyro://order/$code"
+        AlertDialog(
+            onDismissRequest = { placed = null },
+            containerColor = SurfaceDark,
+            title = { VText("سفارش ثبت شد ✅", 17, bold = true) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    VText("سفارش ثبت و به فروشنده ارسال شد. برای پرداخت و ارسال با فروشنده هماهنگ شوید.", 14)
+                    VText(shopName, 12, color = Muted, translate = false)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SurfaceLight)
+                            .clickable {
+                                clipboard.setText(AnnotatedString(link))
+                                Toast.makeText(context, "لینک سفارش کپی شد", Toast.LENGTH_SHORT).show()
+                            }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            VText("کد سفارش: $code", 13, bold = true, translate = false)
+                            VText(link, 11, color = AccentSoft, translate = false, forceLtr = true)
+                        }
+                        VText("کپی", 12, color = AccentSoft)
+                    }
+                }
+            },
+            confirmButton = {
+                VText(
+                    "پیام به فروشنده", 14, bold = true, color = AccentSoft,
+                    modifier = Modifier.clickable {
+                        placed = null
+                        if (chatId > 0) onChatOpen(chatId) else Toast.makeText(context, "گفتگو با فروشنده باز نشد", Toast.LENGTH_SHORT).show()
+                    }.padding(10.dp)
+                )
+            },
+            dismissButton = {
+                VText("بستن", 14, color = Muted, modifier = Modifier.clickable { placed = null }.padding(10.dp))
+            }
+        )
     }
 
     Column(
@@ -11872,7 +12176,7 @@ private fun ShopCartScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                VIcon(VI.Store, 18.dp, Color(0xFF8BC7A8), 1.9f)
+                                VIcon(VI.Store, 18.dp, AccentSoft, 1.9f)
                                 Spacer(Modifier.width(8.dp))
                                 VText(items.first().channelName, 14, Modifier.weight(1f), bold = true, maxLines = 1, translate = false)
                             }
@@ -11890,7 +12194,7 @@ private fun ShopCartScreen(
                                     Spacer(Modifier.width(12.dp))
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         VText(item.title, 13, bold = true, maxLines = 2, translate = false)
-                                        VText(shopPrice(item.price), 12, color = Color(0xFF8BC7A8), translate = false)
+                                        VText(shopPrice(item.price), 12, color = AccentSoft, translate = false)
                                     }
                                     Spacer(Modifier.width(8.dp))
                                     ShopQtyStepper(item.qty, { ShopCart.setQty(context, userId, item.productId, it) }, compact = true)
@@ -11917,13 +12221,13 @@ private fun ShopCartScreen(
                                 if (sendingChannel == channelId) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(18.dp),
-                                        color = Color.White,
+                                        color = TextMain,
                                         strokeWidth = 2.dp
                                     )
                                 } else {
-                                    VIcon(VI.Send, 18.dp, Color.White, 2.2f, mirror = activeLanguage != "fa")
+                                    VIcon(VI.Send, 18.dp, TextMain, 2.2f, mirror = activeLanguage != "fa")
                                     Spacer(Modifier.width(8.dp))
-                                    VText("ارسال سفارش به فروشنده", 13, bold = true)
+                                    VText("ثبت و ارسال به فروشنده", 13, bold = true)
                                 }
                             }
                         }
@@ -11947,7 +12251,7 @@ private fun ShopCartScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 VText("جمع کل سبد", 13, Modifier.weight(1f), color = Muted)
-                VText(shopPrice(grandTotal), 16, color = Color(0xFF8BC7A8), bold = true, translate = false)
+                VText(shopPrice(grandTotal), 16, color = AccentSoft, bold = true, translate = false)
             }
         }
     }
@@ -11956,7 +12260,7 @@ private fun ShopCartScreen(
 // ---------------------- میزبان فروشگاه ----------------------
 
 @Composable
-private fun StoreScreen(token: String, userId: Int, onChatOpen: (Int) -> Unit) {
+private fun StoreScreen(token: String, userId: Int, onChatOpen: (Int) -> Unit, onOpenChannel: (String) -> Unit = {}) {
     val context = LocalContext.current
 
     LaunchedEffect(userId) { ShopCart.load(context, userId) }
@@ -11987,7 +12291,8 @@ private fun StoreScreen(token: String, userId: Int, onChatOpen: (Int) -> Unit) {
                 onChatOpen = { chatId ->
                     detailId = null
                     onChatOpen(chatId)
-                }
+                },
+                onOpenChannel = onOpenChannel
             )
         }
 
@@ -12354,5 +12659,606 @@ private fun ForwardPickerDialog(
                 }
             }
         }
+    }
+}
+
+// ======================================================================
+//  نسخه ۲۲: کانال‌های Vyro Business داخل VYRO Chat (عضویت فقط از اینجا)
+// ======================================================================
+
+private data class ChannelRef(val id: Int, val slug: String?)
+
+/** باز کردن صفحه‌ی محصول از هر جای برنامه (مثلاً کارت سفارش داخل گفتگو) */
+object ShopNav {
+    var productId by mutableStateOf<Int?>(null)
+}
+
+/** درخواست باز کردن گفتگوی خصوصی با یک کاربر (لینک vyro://dm از Vyro Business) */
+object DmRequest {
+    var pending by mutableStateOf<Int?>(null)
+}
+
+/** سفارش فروشگاه به‌صورت پیام متنی با این نشانه + JSON فرستاده می‌شود و کارت سفارش نشان داده می‌شود */
+private const val ORDER_MARKER = "[[VYRO_ORDER]]"
+
+private fun mergeChannelPosts(
+    old: List<ApiClient.ChannelPost>,
+    fresh: List<ApiClient.ChannelPost>,
+    hasMoreFresh: Boolean
+): List<ApiClient.ChannelPost> {
+    if (fresh.isEmpty()) return if (!hasMoreFresh) emptyList() else old
+    val minFresh = fresh.minOf { it.id }
+    val keepOld = if (hasMoreFresh) old.filter { it.id < minFresh } else emptyList()
+    return (fresh + keepOld).sortedByDescending { it.id }
+}
+
+/** ردیف کانال در فهرست گفتگوها؛ رنگ آبی‌سبز دارد تا از گفتگو و گروه جدا باشد */
+@Composable
+private fun ChannelListItem(channel: ApiClient.ChannelItem, onClick: () -> Unit) {
+    val preview = when (channel.lastKind) {
+        "product" -> "🛍 " + (channel.lastText ?: "محصول جدید")
+        "text" -> channel.lastText ?: ""
+        else -> "@" + channel.slug
+    }
+    val shape = RoundedCornerShape(20.dp)
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(ChannelTint)
+            .border(1.dp, ChannelAccent.copy(alpha = 0.45f), shape)
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            Modifier
+                .size(54.dp)
+                .border(2.dp, ChannelAccent, CircleShape)
+                .padding(3.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            ProfileAvatar(avatarUrl = channel.avatarUrl, fallback = channel.name, size = 46)
+        }
+
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                VText(channel.name, 15, bold = true, maxLines = 1, translate = false, modifier = Modifier.weight(1f, fill = false))
+                Box(
+                    Modifier
+                        .background(ChannelAccent.copy(alpha = 0.18f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 7.dp, vertical = 1.dp)
+                ) { VText("کانال", 10, color = ChannelAccent, bold = true) }
+            }
+            VText(preview, 12, color = Muted, maxLines = 1, translate = false)
+        }
+
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            VText(formatTime(channel.lastPostAt), 10, color = Muted)
+            VIcon(VI.Store, 16.dp, ChannelAccent, 1.9f)
+        }
+    }
+}
+
+@Composable
+private fun ChannelDayChip(text: String) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .background(InkTint.copy(alpha = 0.07f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+        ) { VText(text, 11, color = Muted) }
+    }
+}
+
+@Composable
+private fun ChannelPostBubble(post: ApiClient.ChannelPost, onOpenProduct: (Int) -> Unit) {
+    val isProduct = post.kind == "product" && post.productId > 0
+    val shape = RoundedCornerShape(topStart = 19.dp, topEnd = 19.dp, bottomStart = 19.dp, bottomEnd = 5.dp)
+
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Column(
+            Modifier
+                .widthIn(max = 310.dp)
+                .clip(shape)
+                .background(ChannelBubble)
+                .border(1.dp, ChannelAccent.copy(alpha = 0.3f), shape)
+                .padding(if (isProduct) 5.dp else 12.dp)
+        ) {
+            if (isProduct) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(SurfaceLight)
+                        .clickable { onOpenProduct(post.productId) }
+                ) {
+                    ShopImage(post.coverUrl, Modifier.fillMaxSize(), maxSide = 800)
+
+                    if (post.availability == "out_of_stock") {
+                        Box(
+                            Modifier.align(Alignment.TopStart).padding(8.dp)
+                                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) { VText("ناموجود", 11, color = Color(0xFFFF8A80), bold = true) }
+                    } else if (post.availability == "preorder") {
+                        Box(
+                            Modifier.align(Alignment.TopStart).padding(8.dp)
+                                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) { VText("پیش‌سفارش", 11, color = Color(0xFFFFC857), bold = true) }
+                    }
+                    if (post.imagesCount > 1) {
+                        Row(
+                            Modifier.align(Alignment.BottomStart).padding(8.dp)
+                                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            VIcon(VI.Photo, 13.dp, PureWhite, 2f)
+                            VText(shopFa(post.imagesCount.toString()), 11, bold = true, color = PureWhite, translate = false)
+                        }
+                    }
+                    Box(
+                        Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) { VText(formatTime(post.createdAt), 10, color = PureWhite) }
+                }
+
+                if (post.content.isNotBlank()) {
+                    VText(
+                        post.content, 14,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                        translate = false
+                    )
+                }
+            } else {
+                VText(post.content, 14, translate = false)
+                Spacer(Modifier.height(4.dp))
+                VText(formatTime(post.createdAt), 10, color = Muted, modifier = Modifier.align(Alignment.End))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelViewScreen(
+    token: String,
+    userId: Int,
+    ref: ChannelRef,
+    onClose: () -> Unit,
+    onChatOpen: (Int) -> Unit
+) {
+    val context = LocalContext.current
+    var channel by remember(ref) { mutableStateOf<ApiClient.ChannelItem?>(null) }
+    var error by remember(ref) { mutableStateOf("") }
+    var posts by remember(ref) { mutableStateOf<List<ApiClient.ChannelPost>>(emptyList()) }
+    var hasMore by remember(ref) { mutableStateOf(false) }
+    var loadingMore by remember(ref) { mutableStateOf(false) }
+    var busyMembership by remember(ref) { mutableStateOf(false) }
+    var showInfo by remember(ref) { mutableStateOf(false) }
+    var menu by remember(ref) { mutableStateOf(false) }
+    var productId by remember(ref) { mutableStateOf<Int?>(null) }
+
+    BackHandler(enabled = productId == null) { onClose() }
+
+    fun loadChannel() {
+        ApiClient.channelDetail(token, ref.id, ref.slug) { r ->
+            r.onSuccess { channel = it; error = "" }
+            r.onFailure { if (channel == null) error = it.message ?: "کانال پیدا نشد" }
+        }
+    }
+
+    fun refreshPosts(id: Int) {
+        ApiClient.channelPosts(token, id, 0) { r ->
+            r.onSuccess { (list, more) ->
+                posts = mergeChannelPosts(posts, list, more)
+                if (posts.size <= 30) hasMore = more
+            }
+        }
+    }
+
+    fun loadOlder() {
+        val last = posts.lastOrNull() ?: return
+        val c = channel ?: return
+        if (loadingMore) return
+        loadingMore = true
+        ApiClient.channelPosts(token, c.id, last.id) { r ->
+            loadingMore = false
+            r.onSuccess { (list, more) ->
+                posts = posts + list
+                hasMore = more
+            }
+        }
+    }
+
+    fun setMembership(join: Boolean) {
+        val c = channel ?: return
+        if (busyMembership) return
+        busyMembership = true
+        ApiClient.channelMembership(token, c.id, join) { r ->
+            busyMembership = false
+            r.onSuccess {
+                Toast.makeText(context, if (join) "عضو کانال شدی" else "از کانال خارج شدی", Toast.LENGTH_SHORT).show()
+                loadChannel()
+            }
+            r.onFailure { Toast.makeText(context, it.message ?: "خطا", Toast.LENGTH_SHORT).show() }
+        }
+    }
+
+    LaunchedEffect(ref) { loadChannel() }
+    LaunchedEffect(channel?.id) {
+        val id = channel?.id ?: return@LaunchedEffect
+        refreshPosts(id)
+        while (true) {
+            delay(10_000)
+            refreshPosts(id)
+        }
+    }
+
+    val c = channel
+    val isOwner = c != null && c.ownerId == userId
+    val isMember = c?.role != null
+
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Background)
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null
+                ) {}
+        ) {
+            // ───── هدر کانال ─────
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(ChannelTint, Background)))
+                    .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ShopRoundButton(VI.Back, mirror = activeLanguage == "fa", onClick = onClose)
+
+                Row(
+                    Modifier.weight(1f).clickable(enabled = c != null) { showInfo = true },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ProfileAvatar(avatarUrl = c?.avatarUrl, fallback = c?.name ?: "؟", size = 44)
+                    Column(Modifier.weight(1f)) {
+                        VText(c?.name ?: "کانال", 15, bold = true, maxLines = 1, translate = false)
+                        VText(
+                            if (c == null) "" else "@${c.slug} • ${shopFa(c.memberCount.toString())} عضو",
+                            11, color = ChannelAccent, maxLines = 1, translate = false
+                        )
+                    }
+                }
+
+                Box {
+                    ShopRoundButton(VI.More, onClick = { menu = true })
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = menu,
+                        onDismissRequest = { menu = false },
+                        modifier = Modifier.vCard(16.dp)
+                    ) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { VText("اطلاعات کانال", 14) },
+                            onClick = { menu = false; showInfo = true },
+                            enabled = c != null
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { VText("کپی لینک (@${c?.slug ?: ""})", 14, translate = false) },
+                            onClick = {
+                                menu = false
+                                c?.let {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("link", "@" + it.slug))
+                                    Toast.makeText(context, "لینک کپی شد", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            enabled = c != null
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { VText("اشتراک‌گذاری", 14) },
+                            onClick = {
+                                menu = false
+                                c?.let {
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, it.name + "\n@" + it.slug)
+                                    }
+                                    context.startActivity(Intent.createChooser(send, null))
+                                }
+                            },
+                            enabled = c != null
+                        )
+                        if (isMember && !isOwner) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { VText("ترک کانال", 14, color = ErrorColor) },
+                                onClick = { menu = false; setMembership(false) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // ───── فید پست‌ها ─────
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    c == null && error.isNotBlank() -> Column(
+                        Modifier.fillMaxSize().padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        VText(error, 14, color = Muted)
+                        Spacer(Modifier.height(12.dp))
+                        VButton("تلاش دوباره", Modifier.fillMaxWidth()) { loadChannel() }
+                    }
+
+                    c == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        androidx.compose.material3.CircularProgressIndicator(color = ChannelAccent, strokeWidth = 3.dp)
+                    }
+
+                    posts.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            Modifier.padding(32.dp).vCard(22.dp).padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            VIcon(VI.Store, 40.dp, ChannelAccent, 1.6f)
+                            VText("هنوز پستی ثبت نشده", 15, bold = true)
+                            VText("وقتی مدیر محصول بگذارد، اینجا می‌بینی.", 12, color = Muted)
+                        }
+                    }
+
+                    else -> LazyColumn(
+                        Modifier.fillMaxSize(),
+                        reverseLayout = true,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(posts, key = { _, p -> p.id }) { index, post ->
+                            val date = parseServerTime(post.createdAt)
+                            val older = posts.getOrNull(index + 1)?.let { parseServerTime(it.createdAt) }
+                            val showDay = date != null && (older == null || dayKey(older) != dayKey(date))
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (showDay && date != null) ChannelDayChip(dayHeaderText(date))
+                                ChannelPostBubble(post, onOpenProduct = { productId = it })
+                            }
+                        }
+
+                        if (hasMore) {
+                            item {
+                                Box(Modifier.fillMaxWidth().padding(6.dp), contentAlignment = Alignment.Center) {
+                                    VButton(
+                                        if (loadingMore) "در حال دریافت…" else "پست‌های قدیمی‌تر",
+                                        Modifier.width(190.dp)
+                                    ) { loadOlder() }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ───── نوار پایین: عضویت ─────
+            if (c != null) {
+                if (!isMember) {
+                    Box(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(ChannelAccent)
+                                .clickable(enabled = !busyMembership) { setMembership(true) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VText(if (busyMembership) "در حال عضویت…" else "عضویت در کانال", 15, bold = true, color = PureWhite)
+                        }
+                    }
+                } else {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                        VText(
+                            if (isOwner) "مدیریت این کانال از برنامه‌ی Vyro Business انجام می‌شود"
+                            else "فقط مدیر کانال پست می‌گذارد",
+                            12, color = Muted
+                        )
+                    }
+                }
+            }
+        }
+
+        // ───── اطلاعات کانال ─────
+        if (showInfo && c != null) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showInfo = false },
+                containerColor = SurfaceDark,
+                title = { VText(c.name, 17, bold = true, translate = false) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        VText("@" + c.slug, 13, color = ChannelAccent, bold = true, translate = false)
+                        if (c.description.isNotBlank()) VText(c.description, 13, translate = false)
+                        VText("دسته‌بندی: " + shopCategoryLabel(c.category), 12, color = Muted)
+                        VText("${shopFa(c.memberCount.toString())} عضو • ${shopFa(c.productCount.toString())} محصول", 12, color = Muted)
+                        if (c.city.isNotBlank()) VText("شهر: " + c.city, 12, color = Muted, translate = false)
+                        if (c.address.isNotBlank()) VText("آدرس: " + c.address, 12, color = Muted, translate = false)
+                        if (c.phone.isNotBlank()) {
+                            VText(
+                                "تماس: " + c.phone, 13, color = ChannelAccent, bold = true, translate = false,
+                                modifier = Modifier.clickable {
+                                    try {
+                                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + c.phone.filter { ch -> ch.isDigit() || ch == '+' })))
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    VText("بستن", 14, bold = true, color = ChannelAccent, modifier = Modifier.clickable { showInfo = false }.padding(10.dp))
+                }
+            )
+        }
+
+        productId?.let { pid ->
+            ProductOverlayHost(
+                token = token,
+                userId = userId,
+                productId = pid,
+                onClose = { productId = null },
+                onChatOpen = { chatId -> productId = null; onChatOpen(chatId) },
+                onOpenChannel = { productId = null }
+            )
+        }
+    }
+}
+
+/** صفحه‌ی محصول + سبد خرید روی هر صفحه‌ای (کانال، کارت سفارش داخل گفتگو و …) */
+@Composable
+private fun ProductOverlayHost(
+    token: String,
+    userId: Int,
+    productId: Int,
+    onClose: () -> Unit,
+    onChatOpen: (Int) -> Unit,
+    onOpenChannel: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var currentId by remember(productId) { mutableStateOf(productId) }
+    var showCart by remember { mutableStateOf(false) }
+
+    LaunchedEffect(userId) { ShopCart.load(context, userId) }
+
+    BackHandler(enabled = !showCart) { onClose() }
+
+    Box(Modifier.fillMaxSize()) {
+        ShopProductScreen(
+            token = token,
+            userId = userId,
+            productId = currentId,
+            onBack = onClose,
+            onOpenCart = { showCart = true },
+            onChatOpen = onChatOpen,
+            onOpenChannel = onOpenChannel
+        )
+
+        if (showCart) {
+            BackHandler { showCart = false }
+            ShopCartScreen(
+                token = token,
+                userId = userId,
+                onBack = { showCart = false },
+                onOpenProduct = {
+                    showCart = false
+                    currentId = it
+                },
+                onChatOpen = { chatId ->
+                    showCart = false
+                    onChatOpen(chatId)
+                }
+            )
+        }
+    }
+}
+
+/** کارت سفارش داخل گفتگو: عکس اصلی هر محصول؛ با زدن روی آن صفحه‌ی محصول باز می‌شود */
+@Composable
+private fun OrderCard(raw: String) {
+    val order = remember(raw) {
+        try {
+            org.json.JSONObject(raw.removePrefix(ORDER_MARKER))
+        } catch (_: Exception) {
+            null
+        }
+    }
+    if (order == null) {
+        VText("سفارش", 14)
+        return
+    }
+
+    val items = order.optJSONArray("items") ?: org.json.JSONArray()
+    val total = order.optLong("total", 0L)
+
+    Column(
+        Modifier.widthIn(min = 230.dp, max = 270.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            VIcon(VI.Cart, 18.dp, AccentSoft, 2f)
+            Column {
+                VText("سفارش جدید", 14, bold = true)
+                VText(order.optString("shop"), 11, color = Muted, maxLines = 1, translate = false)
+            }
+        }
+
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val pid = item.optInt("id")
+            val cover = item.optString("c").ifBlank { null }
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(InkTint.copy(alpha = 0.06f))
+                    .clickable(enabled = pid > 0) { ShopNav.productId = pid }
+                    .padding(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ShopImage(
+                    cover,
+                    Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(SurfaceLight),
+                    maxSide = 240
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    VText(item.optString("t"), 13, bold = true, maxLines = 2, translate = false)
+                    VText(
+                        shopFa(item.optInt("q", 1).toString()) + " × " + shopPrice(item.optLong("p", 0L)),
+                        11, color = Muted, translate = false
+                    )
+                }
+            }
+        }
+
+        val orderCode = order.optString("code")
+        if (orderCode.isNotBlank()) {
+            val ctx = LocalContext.current
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(InkTint.copy(alpha = 0.06f))
+                    .clickable {
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("order", "vyro://order/$orderCode"))
+                        Toast.makeText(ctx, "لینک سفارش کپی شد", Toast.LENGTH_SHORT).show()
+                    }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    VText("کد سفارش: $orderCode", 12, bold = true, translate = false)
+                    VText("vyro://order/$orderCode", 10, color = AccentSoft, translate = false, forceLtr = true)
+                }
+                VText("کپی لینک", 10, color = Muted)
+            }
+        }
+
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            VText("جمع کل", 12, color = Muted, modifier = Modifier.weight(1f))
+            VText(shopPrice(total), 14, bold = true, color = AccentSoft, translate = false)
+        }
+        VText("برای دیدن محصول روی عکس بزن", 10, color = Muted)
     }
 }

@@ -47,6 +47,21 @@
                 <data android:scheme="vyro" android:host="join" />
             </intent-filter>
 
+            <!-- لینک سفارش: vyro://order/CODE (برای خریدار و فروشنده) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="vyro" android:host="order" />
+            </intent-filter>
+
+            <!-- پیام مستقیم از Vyro Business (پیام به مشتری): vyro://dm/USER_ID -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="vyro" android:host="dm" />
+            </intent-filter>
+
             <!-- لینک دعوت گروه به‌صورت وب: https://.../vyro-api/join.php?t=TOKEN -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

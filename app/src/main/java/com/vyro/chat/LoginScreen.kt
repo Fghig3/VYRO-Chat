@@ -26,12 +26,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val LoginBackground = Color(0xFF080A09)
-private val LoginSurface = Color(0xFF14251E)
-private val LoginGreen = Color(0xFF36745C)
-private val LoginText = Color.White
-private val LoginMuted = Color(0xFFA5AEA9)
-private val LoginError = Color(0xFFFF7777)
+private val LoginBackground: Color get() = if (AppTheme.light) Color(0xFFF2F5F3) else Color(0xFF080A09)
+private val LoginSurface: Color get() = if (AppTheme.light) Color(0xFFFFFFFF) else Color(0xFF14251E)
+private val LoginGreen: Color get() = if (AppTheme.light) Color(0xFF2E7D5B) else Color(0xFF36745C)
+private val LoginText: Color get() = if (AppTheme.light) Color(0xFF14201A) else Color.White
+private val LoginMuted: Color get() = if (AppTheme.light) Color(0xFF5B6860) else Color(0xFFA5AEA9)
+private val LoginError: Color get() = if (AppTheme.light) Color(0xFFD14343) else Color(0xFFFF7777)
 private val LoginUsernameRegex = Regex("^[A-Za-z][A-Za-z0-9_]{4,31}\$")
 
 @Composable
@@ -143,7 +143,7 @@ fun LoginScreen(
             .fillMaxSize()
             .background(
                 androidx.compose.ui.graphics.Brush.verticalGradient(
-                    listOf(Color(0xFF0E1A15), LoginBackground)
+                    listOf(if (AppTheme.light) Color(0xFFE3ECE7) else Color(0xFF0E1A15), LoginBackground)
                 )
             )
             .imePadding()
@@ -285,7 +285,7 @@ fun LoginScreen(
         ) {
             if (loading) {
                 CircularProgressIndicator(
-                    color = LoginText,
+                    color = Color.White,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(23.dp)
                 )
@@ -296,7 +296,7 @@ fun LoginScreen(
                     } else {
                         "ورود"
                     }),
-                    color = LoginText,
+                    color = Color.White,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -350,7 +350,7 @@ private fun LoginInput(
     password: Boolean = false
 ) {
     BasicTextField(
-        cursorBrush = SolidColor(Color.White),
+        cursorBrush = SolidColor(LoginText),
         value = value,
         onValueChange = onValueChange,
         modifier = Modifier
@@ -360,7 +360,7 @@ private fun LoginInput(
                 LoginSurface,
                 RoundedCornerShape(18.dp)
             )
-            .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(18.dp))
+            .border(1.dp, (if (AppTheme.light) Color.Black else Color.White).copy(alpha = 0.08f), RoundedCornerShape(18.dp))
             .padding(horizontal = 17.dp),
         singleLine = true,
         textStyle = TextStyle(
